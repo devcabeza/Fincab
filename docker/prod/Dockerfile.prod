@@ -33,10 +33,11 @@ RUN composer install \
 # --- Stage 3: Final production image (nginx + php-fpm) ---
 FROM php:8.4-fpm-bookworm
 
-# Install nginx and system dependencies
+# Install nginx, supervisor, and system dependencies
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        nginx \
+       supervisor \
        curl \
        unzip \
        git \
@@ -125,14 +126,21 @@ RUN mkdir -p storage/framework/{sessions,views,cache} \
     && chown -R app:app /var/www/html \
     && chmod -R 775 storage bootstrap/cache
 
-# Entrypoint
+# Supervisor & Entrypoint
+COPY docker/supervisord.conf /etc/supervisord.conf
 COPY docker/prod/entrypoint-prod.sh /usr/local/bin/entrypoint-prod
 RUN chmod +x /usr/local/bin/entrypoint-prod
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health || grep -qs "horizon" /proc/[0-9]*/cmdline || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD if [ "$CONTAINER_ROLE" = "worker" ] || [ "$CONTAINER_ROLE" = "horizon" ]; then \
+            grep -qs "horizon" /proc/[0-9]*/cmdline; \
+        else \
+            curl -fsS http://localhost:8000/health > /dev/null \
+            && grep -qs "horizon" /proc/[0-9]*/cmdline \
+            && grep -qs "schedule:work" /proc/[0-9]*/cmdline; \
+        fi
 
 ENTRYPOINT ["entrypoint-prod"]
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["supervisord", "-c", "/etc/supervisord.conf"]
