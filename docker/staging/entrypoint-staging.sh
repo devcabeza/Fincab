@@ -3,8 +3,8 @@ set -e
 
 echo "🚀 Starting Laravel staging..."
 
-# Ensure cache directories exist (safety net for .dockerignore exclusions)
-mkdir -p storage/framework/{sessions,views,cache}
+# Ensure cache and log directories exist (safety net for .dockerignore exclusions)
+mkdir -p storage/framework/{sessions,views,cache} storage/logs
 mkdir -p bootstrap/cache
 chown -R app:app storage bootstrap/cache
 chmod -R 775 storage bootstrap/cache
@@ -35,8 +35,8 @@ if [ -n "$CUSTOM_COMMAND" ]; then
     exec $CUSTOM_COMMAND
 fi
 
-# Check if a custom command was passed (e.g. php artisan horizon)
-if [ $# -gt 0 ] && [ "$1" != "nginx" ]; then
+# Check if a custom command was passed (e.g. php artisan tinker)
+if [ $# -gt 0 ] && [ "$1" != "nginx" ] && [ "$1" != "supervisord" ]; then
     echo "⚡ Custom command detected: $@"
     echo "🚀 Starting process as PID 1..."
     exec "$@"
@@ -61,10 +61,6 @@ php artisan livewire:publish --assets --no-interaction 2>/dev/null || true
 chown -R app:app /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
 chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
 
-echo "✅ Laravel staging ready. Starting nginx + php-fpm..."
+echo "✅ Laravel staging ready. Starting nginx + php-fpm + horizon + scheduler..."
 
-# Start php-fpm in background
-php-fpm -D
-
-# Start nginx in foreground (this keeps the container running)
-exec nginx -g "daemon off;"
+exec /usr/bin/supervisord -c /etc/supervisord.conf
