@@ -14,5 +14,6 @@ final readonly class SimulateGoalDTO
         public int $goalId,
         public string $simulatedMonthlyContribution,
         public string $oneOffContribution = '0.00000000',
+        public ?int $workspaceId = null,
     ) {}
 }

@@ -18,7 +18,12 @@ use App\Models\DebtPayment;
 use App\Models\FinancialTransaction;
 use App\Models\User;
 use App\Models\Workspace;
+use Carbon\Carbon;
 use Livewire\Livewire;
+
+afterEach(function () {
+    Carbon::setTestNow();
+});
 
 it('renders DashboardOverview with KPIs, thermometer, and bucket progress', function () {
     $user = User::factory()->create();
@@ -94,6 +99,7 @@ it('renders DashboardOverview with KPIs, thermometer, and bucket progress', func
 });
 
 it('interacts with BudgetSheetView allowing 1-click status toggle and item creation', function () {
+    Carbon::setTestNow(Carbon::create(2026, 9, 10, 12, 0, 0));
     $user = User::factory()->create();
     $workspace = Workspace::query()->create([
         'owner_id' => $user->id,
@@ -143,6 +149,7 @@ it('interacts with BudgetSheetView allowing 1-click status toggle and item creat
 });
 
 it('updates debt strategy and simulates extra payment in DebtManagerView', function () {
+    Carbon::setTestNow(Carbon::create(2026, 9, 10, 12, 0, 0));
     $user = User::factory()->create();
     $workspace = Workspace::query()->create([
         'owner_id' => $user->id,

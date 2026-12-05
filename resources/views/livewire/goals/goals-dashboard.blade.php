@@ -1,38 +1,17 @@
 <div class="min-h-screen-safe flex flex-col w-full max-w-full">
-    {{-- Header --}}
-    <header class="border-b border-zinc-800/80 bg-zinc-900/80 backdrop-blur-xl sticky top-0 z-30 pt-safe">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <img src="{{ asset('favicon.svg') }}" alt="Fincab" class="w-8 h-8 select-none">
-                <span class="font-bold text-lg tracking-tight text-white select-none">Sistema de Objetivos Financieros</span>
-            </div>
-
-            <x-button wire:click="openCreateModal" variant="primary" class="min-h-[44px]">
+    <x-app-header title="Sistema de Objetivos Financieros" active="goals">
+        <x-slot:actions>
+            <x-button wire:click="openCreateModal" variant="primary" size="sm" class="min-h-[44px] px-3 sm:px-4">
                 <span>+ Nueva Meta</span>
             </x-button>
-        </div>
-
-        {{-- Desktop Navigation Tabs & Live Rates Ticker --}}
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center md:justify-between border-t border-zinc-800/60 text-sm gap-2 py-1 md:py-0">
-            <div class="flex gap-4 overflow-x-auto no-scrollbar">
-                <a href="{{ route('dashboard') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Panel General</a>
-                <a href="{{ route('budget.sheet') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Hoja Presupuestaria</a>
-                <a href="{{ route('budget.debts') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Centro de Deudas</a>
-                <a href="{{ route('budget.accounts') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Cuentas y Tasas</a>
-                <a href="{{ route('goals.index') }}" class="py-2.5 font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap">Metas y Objetivos</a>
-            </div>
-
-            <div class="pb-2 md:pb-0">
-                <x-exchange-rates-banner />
-            </div>
-        </div>
-    </header>
+        </x-slot:actions>
+    </x-app-header>
 
     {{-- Main Container --}}
     <div class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 space-y-6">
         {{-- Flash Feedback Notification --}}
         @if ($feedbackMessage)
-            <x-alert :variant="$feedbackType ?? 'info'" :dismissible="true">
+            <x-alert wire:key="goals-feedback-{{ md5($feedbackMessage) }}" :variant="$feedbackType ?? 'info'" :dismissible="true">
                 <span>{{ $feedbackMessage }}</span>
             </x-alert>
         @endif
@@ -46,7 +25,7 @@
                         <x-badge variant="warning" size="xs">Prioridad Deudas</x-badge>
                     </div>
                     <p class="text-xs text-amber-300/90 leading-relaxed">
-                        Tienes obligaciones de deuda activas o pagos mínimos pendientes en este período. El sistema bloquea temporalmente los aportes a sobres de ahorro para evitar fuga de capital y protegerte contra el cobro de intereses abusivos.
+                        Tienes obligaciones de deuda activas o pagos mínimos pendientes en este período. El sistema bloquea temporalmente los aportes a sobres de ahorro para evitar fuga de capital y protegerte contra intereses.
                     </p>
                 </div>
             </x-alert>
@@ -103,13 +82,88 @@
             </x-card>
         </div>
 
+        {{-- Monthly Revenue Target Card (when configured) --}}
+        @if ($overview->monthlyRevenueGoal)
+            @php($rev = $overview->monthlyRevenueGoal)
+            <x-card>
+                <div class="space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                        <div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h2 class="text-base font-bold text-white tracking-tight">{{ $rev['name'] }}</h2>
+                                <x-badge variant="info" size="xs">Facturación Mensual · {{ $rev['currency_code'] }}</x-badge>
+                                @if ($rev['pacing_status'] === 'ahead')
+                                    <x-badge variant="success" size="xs">Sobre la Meta</x-badge>
+                                @elseif ($rev['pacing_status'] === 'delayed')
+                                    <x-badge variant="warning" size="xs">Bajo el Ritmo</x-badge>
+                                @else
+                                    <x-badge variant="info" size="xs">En Ritmo</x-badge>
+                                @endif
+                            </div>
+                            <p class="text-xs text-zinc-400 mt-1">
+                                Día {{ $rev['day_of_month'] }} de {{ $rev['days_in_month'] }} · Quedan {{ $rev['days_remaining'] }} días en el mes
+                            </p>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <x-button wire:click="openEditGoalModal({{ $rev['id'] }})" variant="ghost" size="xs" class="min-h-[36px]">
+                                Editar
+                            </x-button>
+                            <x-button
+                                wire:click="deleteGoal({{ $rev['id'] }})"
+                                wire:confirm="¿Deseas eliminar esta meta de ingresos mensuales?"
+                                variant="ghost"
+                                size="xs"
+                                class="min-h-[36px] text-rose-400 hover:text-rose-300"
+                            >
+                                Eliminar
+                            </x-button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div class="p-3 bg-zinc-800/40 border border-zinc-800 rounded-xl">
+                            <span class="text-xs text-zinc-400 block">Ingreso actual del mes</span>
+                            <span class="font-bold text-white font-mono tabular-nums text-base">{{ number_format((float) $rev['current_revenue'], 2) }} {{ $rev['currency_code'] }}</span>
+                        </div>
+                        <div class="p-3 bg-zinc-800/40 border border-zinc-800 rounded-xl">
+                            <span class="text-xs text-zinc-400 block">Objetivo mensual</span>
+                            <span class="font-bold text-indigo-300 font-mono tabular-nums text-base">{{ number_format((float) $rev['monthly_target'], 2) }} {{ $rev['currency_code'] }}</span>
+                        </div>
+                        <div class="p-3 bg-zinc-800/40 border border-zinc-800 rounded-xl">
+                            <span class="text-xs text-zinc-400 block">Ritmo diario requerido</span>
+                            <span class="font-bold text-emerald-400 font-mono tabular-nums text-base">{{ number_format((float) $rev['required_daily_rate'], 2) }} {{ $rev['currency_code'] }}/día</span>
+                        </div>
+                    </div>
+
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-xs text-zinc-400">
+                            <span>Progreso de ingresos</span>
+                            <span class="font-bold text-indigo-300 tabular-nums">{{ $rev['completion_percent'] }}%</span>
+                        </div>
+                        <x-progress :value="min(100, (float) $rev['completion_percent'])" max="100" variant="primary" />
+                    </div>
+                </div>
+            </x-card>
+        @endif
+
         {{-- Sinking Funds (Sobres de Ahorro para Compras) --}}
         <div class="space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
                     <h2 class="text-lg font-bold text-white tracking-tight">Sobres de Ahorro y Metas de Compra</h2>
                     <p class="text-xs text-zinc-400">Fondo acumulativo con cálculo de cuota mensual y fecha proyectada dinámica.</p>
                 </div>
+
+                @if ($archivedGoals->isNotEmpty())
+                    <x-button wire:click="$toggle('showArchived')" variant="ghost" size="sm" class="border border-zinc-700 min-h-[44px]">
+                        @if ($showArchived)
+                            <span>Ocultar archivadas ({{ $archivedGoals->count() }})</span>
+                        @else
+                            <span>Ver archivadas ({{ $archivedGoals->count() }})</span>
+                        @endif
+                    </x-button>
+                @endif
             </div>
 
             @if (empty($overview->sinkingFundGoals))
@@ -124,7 +178,7 @@
                         <p class="text-xs text-zinc-400 max-w-sm mx-auto">
                             Comienza fijando un objetivo tangible como una laptop, fondo de emergencia o vacaciones para que el sistema calcule tu cuota periódica.
                         </p>
-                        <x-button wire:click="openCreateModal" variant="primary" size="sm">
+                        <x-button wire:click="openCreateModal" variant="primary" size="sm" class="min-h-[44px]">
                             Crear Primer Sobre
                         </x-button>
                     </div>
@@ -132,11 +186,12 @@
             @else
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     @foreach ($overview->sinkingFundGoals as $goal)
+                        @php($hasHistory = ! empty($goal['recent_contributions']) || (float) $goal['current_amount'] > 0)
                         <x-card wire:key="goal-card-{{ $goal['id'] }}" class="relative overflow-hidden {{ $simulatingGoalId === $goal['id'] ? 'ring-2 ring-indigo-500/80' : '' }}">
                             <div class="space-y-4">
                                 <div class="flex items-start justify-between gap-3">
-                                    <div>
-                                        <div class="flex items-center gap-2">
+                                    <div class="min-w-0">
+                                        <div class="flex flex-wrap items-center gap-2">
                                             <h3 class="text-base font-bold text-white tracking-tight">{{ $goal['name'] }}</h3>
                                             @if ($goal['status'] === 'completed')
                                                 <x-badge variant="success" size="xs">Completada</x-badge>
@@ -153,11 +208,11 @@
                                         </div>
                                     </div>
 
-                                    <div class="text-right">
+                                    <div class="text-right shrink-0">
                                         <div class="text-xl font-black text-white font-mono tabular-nums">
                                             ${{ number_format((float) $goal['current_amount'], 2) }}
                                         </div>
-                                        <div class="text-xs text-zinc-400">
+                                        <div class="text-xs text-zinc-400 tabular-nums">
                                             de ${{ number_format((float) $goal['target_amount'], 2) }} {{ $goal['currency_code'] }}
                                         </div>
                                     </div>
@@ -167,7 +222,7 @@
                                 <div class="space-y-1">
                                     <div class="flex justify-between text-xs text-zinc-400">
                                         <span>Progreso acumulado</span>
-                                        <span class="font-bold text-indigo-300">{{ $goal['completion_percent'] }}%</span>
+                                        <span class="font-bold text-indigo-300 tabular-nums">{{ $goal['completion_percent'] }}%</span>
                                     </div>
                                     <x-progress :value="min(100, (float) $goal['completion_percent'])" max="100" variant="primary" />
                                 </div>
@@ -176,39 +231,75 @@
                                 <div class="grid grid-cols-2 gap-3 p-3 bg-zinc-800/40 border border-zinc-800/80 rounded-xl text-xs">
                                     <div>
                                         <span class="text-zinc-400 block">Cuota mensual requerida:</span>
-                                        <span class="font-bold text-white font-mono text-sm">${{ number_format((float) $goal['required_monthly_quota'], 2) }}</span>
+                                        <span class="font-bold text-white font-mono text-sm tabular-nums">${{ number_format((float) $goal['required_monthly_quota'], 2) }}</span>
                                     </div>
                                     <div>
                                         <span class="text-zinc-400 block">Fecha estimada de compra:</span>
-                                        <span class="font-bold {{ $goal['pacing_status'] === 'delayed' ? 'text-amber-400' : 'text-emerald-400' }} font-mono text-sm">
+                                        <span class="font-bold {{ $goal['pacing_status'] === 'delayed' ? 'text-amber-400' : 'text-emerald-400' }} font-mono text-sm tabular-nums">
                                             {{ $goal['projected_date'] }}
                                         </span>
                                     </div>
                                 </div>
 
-                                {{-- Actions --}}
-                                <div class="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
-                                    <x-button
-                                        wire:click="selectGoalForSimulation({{ $goal['id'] }})"
-                                        variant="neutral"
-                                        size="sm"
-                                        class="min-h-[44px]"
-                                    >
-                                        <svg class="w-4 h-4 mr-1 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3v11.25A2.25 2.25 0 006 16.5h2.25M3.75 3h-1.5m1.5 0h16.5m0 0h1.5m-1.5 0v11.25A2.25 2.25 0 0118 16.5h-2.25m-7.5 0h7.5m-7.5 0l-1 3m8.5-3l1 3m0 0l.5 1.5m-.5-1.5h-9.5m0 0l-.5 1.5m.75-9l3-3 2.143 2.143L15.429 6" />
-                                        </svg>
-                                        <span>Simular What-If</span>
-                                    </x-button>
+                                {{-- Recent Contributions --}}
+                                @if (! empty($goal['recent_contributions']))
+                                    <div class="space-y-1.5 pt-1">
+                                        <div class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Últimos aportes</div>
+                                        <ul class="space-y-1 text-xs">
+                                            @foreach (array_slice($goal['recent_contributions'], 0, 3) as $contrib)
+                                                <li class="flex items-center justify-between gap-2 text-zinc-300 bg-zinc-950/40 px-2.5 py-1.5 rounded-lg">
+                                                    <span class="truncate">{{ $contrib['notes'] ?: 'Aporte registrado' }} <span class="text-zinc-500">({{ $contrib['occurred_at'] }})</span></span>
+                                                    <span class="font-mono font-semibold text-emerald-400 shrink-0 tabular-nums">+{{ number_format((float) $contrib['amount'], 2) }} {{ $goal['currency_code'] }}</span>
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                    </div>
+                                @endif
 
-                                    <x-button
-                                        wire:click="openContributeModal({{ $goal['id'] }})"
-                                        variant="primary"
-                                        size="sm"
-                                        class="min-h-[44px]"
-                                        :disabled="$overview->hasActiveUncoveredDebts"
-                                    >
-                                        <span>Apartar Dinero</span>
-                                    </x-button>
+                                {{-- Actions --}}
+                                <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <x-button
+                                            wire:click="selectGoalForSimulation({{ $goal['id'] }})"
+                                            variant="neutral"
+                                            size="sm"
+                                            class="min-h-[44px]"
+                                        >
+                                            <span>Simular What-If</span>
+                                        </x-button>
+                                        <x-button
+                                            wire:click="openEditGoalModal({{ $goal['id'] }})"
+                                            variant="ghost"
+                                            size="sm"
+                                            class="min-h-[44px]"
+                                        >
+                                            <span>Editar</span>
+                                        </x-button>
+                                        <x-button
+                                            wire:click="deleteGoal({{ $goal['id'] }})"
+                                            wire:confirm="{{ $hasHistory ? 'Esta meta tiene aportes registrados. Se archivará para conservar el historial. ¿Continuar?' : '¿Deseas eliminar esta meta de forma permanente?' }}"
+                                            variant="ghost"
+                                            size="sm"
+                                            class="min-h-[44px] text-rose-400 hover:text-rose-300"
+                                        >
+                                            <span>{{ $hasHistory ? 'Archivar' : 'Eliminar' }}</span>
+                                        </x-button>
+                                    </div>
+
+                                    <div class="flex flex-col items-end">
+                                        <x-button
+                                            wire:click="openContributeModal({{ $goal['id'] }})"
+                                            variant="primary"
+                                            size="sm"
+                                            class="min-h-[44px]"
+                                            :disabled="$overview->hasActiveUncoveredDebts"
+                                        >
+                                            <span>Apartar Dinero</span>
+                                        </x-button>
+                                        @if ($overview->hasActiveUncoveredDebts)
+                                            <span class="text-[11px] text-amber-400 mt-1">Bloqueado por deudas activas</span>
+                                        @endif
+                                    </div>
                                 </div>
                             </div>
                         </x-card>
@@ -216,6 +307,27 @@
                 </div>
             @endif
         </div>
+
+        {{-- Archived Goals Drawer --}}
+        @if ($showArchived && $archivedGoals->isNotEmpty())
+            <x-card title="Metas Archivadas ({{ $archivedGoals->count() }})">
+                <div class="divide-y divide-zinc-800/80">
+                    @foreach ($archivedGoals as $arch)
+                        <div class="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                            <div>
+                                <div class="font-semibold text-zinc-200">{{ $arch->name }}</div>
+                                <div class="text-xs text-zinc-400 tabular-nums">
+                                    Acumulado: ${{ number_format((float) $arch->current_amount, 2) }} {{ $arch->currency_code }} · {{ $arch->contributions_count }} aportes registrados
+                                </div>
+                            </div>
+                            <x-button wire:click="restoreGoal({{ $arch->id }})" variant="neutral" size="sm" class="min-h-[44px]">
+                                Restaurar
+                            </x-button>
+                        </div>
+                    @endforeach
+                </div>
+            </x-card>
+        @endif
 
         {{-- Interactive What-If Simulation Playground Component --}}
         @if ($simulationResult && $simulatingGoalId)
@@ -325,41 +437,74 @@
         @endif
     </div>
 
-    {{-- Create Goal Modal --}}
+    {{-- Create / Edit Goal Modal --}}
     @if ($showCreateModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150">
-            <div class="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+        <div
+            class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150"
+            x-data
+            x-on:keydown.escape.window="$wire.set('showCreateModal', false)"
+        >
+            <div class="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-lg p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
                 <div class="flex items-center justify-between pb-3 border-b border-zinc-800">
-                    <h3 class="text-lg font-bold text-white tracking-tight">Nueva Meta Financiera</h3>
-                    <button wire:click="$toggle('showCreateModal')" class="text-zinc-400 hover:text-white p-2 min-h-[44px] min-w-[44px] flex items-center justify-center">✕</button>
+                    <h3 class="text-lg font-bold text-white tracking-tight">
+                        {{ $editingGoalId ? 'Editar Meta Financiera' : 'Nueva Meta Financiera' }}
+                    </h3>
+                    <button type="button" wire:click="$set('showCreateModal', false)" aria-label="Cerrar modal" class="text-zinc-400 hover:text-white p-2 min-h-[44px] min-w-[44px] flex items-center justify-center">✕</button>
                 </div>
 
-                <form wire:submit="createGoal" class="space-y-4">
+                <form wire:submit="saveGoal" class="space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Tipo de Meta</label>
+                            <select wire:model.live="type" class="w-full bg-zinc-800 border border-zinc-700 text-white text-sm rounded-xl px-3 py-2.5 min-h-[44px] outline-none focus:border-indigo-500">
+                                <option value="target_amount">Sobre de Ahorro (Monto Objetivo)</option>
+                                <option value="monthly_revenue">Facturación / Ingreso Mensual</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Moneda</label>
+                            <select wire:model="currencyCode" class="w-full bg-zinc-800 border border-zinc-700 text-white text-sm rounded-xl px-3 py-2.5 min-h-[44px] outline-none focus:border-indigo-500">
+                                <option value="USD">USD ($ Dólares)</option>
+                                <option value="VES">VES (Bs Bolívares)</option>
+                                <option value="COP">COP ($ Pesos)</option>
+                            </select>
+                        </div>
+                    </div>
+
                     <div>
                         <label class="block text-xs font-semibold text-zinc-300 mb-1">Nombre del Sobre o Meta</label>
-                        <x-input wire:model="name" placeholder="Ej. Laptop nueva M4, Fondo de Emergencia" />
+                        <x-input wire:model="name" placeholder="Ej. Laptop nueva M4, Meta Freelance" />
                         @error('name') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
                     </div>
 
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Monto Objetivo ($)</label>
-                            <x-input wire:model="targetAmount" type="number" step="0.01" placeholder="3000.00" class="font-mono tabular-nums" />
-                            @error('targetAmount') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
+                    @if ($type === 'target_amount')
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold text-zinc-300 mb-1">Monto Objetivo ({{ $currencyCode }})</label>
+                                <x-input wire:model="targetAmount" type="number" step="0.01" placeholder="3000.00" class="font-mono tabular-nums" />
+                                @error('targetAmount') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-semibold text-zinc-300 mb-1">Fecha Límite</label>
+                                <x-input wire:model="targetDate" type="date" />
+                                @error('targetDate') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
+                            </div>
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Fecha Límite</label>
-                            <x-input wire:model="targetDate" type="date" />
-                            @error('targetDate') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
+                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Cuota Mensual Planificada (opcional)</label>
+                            <x-input wire:model="plannedMonthlyQuota" type="number" step="0.01" placeholder="Calculada automáticamente si está vacía" class="font-mono tabular-nums" />
+                            <span class="text-[10px] text-zinc-400 mt-0.5 block">Si la dejas vacía, el sistema la calcula dividiendo entre los meses restantes.</span>
                         </div>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Cuota Mensual Planificada ($ opcional)</label>
-                        <x-input wire:model="plannedMonthlyQuota" type="number" step="0.01" placeholder="Calculada automáticamente si está vacía" class="font-mono tabular-nums" />
-                        <span class="text-[10px] text-zinc-400 mt-0.5 block">Si la dejas vacía, el sistema la calcula dividiendo entre los meses restantes.</span>
-                    </div>
+                    @else
+                        <div>
+                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Objetivo de Ingreso Mensual ({{ $currencyCode }})</label>
+                            <x-input wire:model="monthlyTarget" type="number" step="0.01" placeholder="4500.00" class="font-mono tabular-nums" />
+                            @error('monthlyTarget') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
+                        </div>
+                    @endif
 
                     <div>
                         <label class="block text-xs font-semibold text-zinc-300 mb-1">Notas o Propósito (opcional)</label>
@@ -367,11 +512,11 @@
                     </div>
 
                     <div class="flex justify-end gap-2 pt-3 border-t border-zinc-800">
-                        <x-button wire:click="$toggle('showCreateModal')" type="button" variant="neutral" class="min-h-[44px]">
+                        <x-button wire:click="$set('showCreateModal', false)" type="button" variant="neutral" class="min-h-[44px]">
                             Cancelar
                         </x-button>
                         <x-button type="submit" variant="primary" class="min-h-[44px]">
-                            Guardar Meta
+                            {{ $editingGoalId ? 'Guardar Cambios' : 'Guardar Meta' }}
                         </x-button>
                     </div>
                 </form>
@@ -381,16 +526,20 @@
 
     {{-- Contribute to Goal Modal --}}
     @if ($showContributeModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150">
+        <div
+            class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150"
+            x-data
+            x-on:keydown.escape.window="$wire.set('showContributeModal', false)"
+        >
             <div class="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md p-6 space-y-4 shadow-2xl">
                 <div class="flex items-center justify-between pb-3 border-b border-zinc-800">
                     <h3 class="text-lg font-bold text-white tracking-tight">Apartar Dinero en Sobre</h3>
-                    <button wire:click="$toggle('showContributeModal')" class="text-zinc-400 hover:text-white p-2 min-h-[44px] min-w-[44px] flex items-center justify-center">✕</button>
+                    <button type="button" wire:click="$set('showContributeModal', false)" aria-label="Cerrar modal" class="text-zinc-400 hover:text-white p-2 min-h-[44px] min-w-[44px] flex items-center justify-center">✕</button>
                 </div>
 
                 <form wire:submit="contribute" class="space-y-4">
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Monto a Apartar ($)</label>
+                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Monto a Apartar</label>
                         <x-input
                             wire:model="contributionAmount"
                             type="number"
@@ -403,13 +552,25 @@
                         @error('contributionAmount') <span class="text-rose-400 text-xs mt-1 block">{{ $message }}</span> @enderror
                     </div>
 
+                    @if ($accounts->isNotEmpty())
+                        <div>
+                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Descontar de Cuenta (opcional)</label>
+                            <select wire:model="contributionAccountId" class="w-full bg-zinc-800 border border-zinc-700 text-white text-sm rounded-xl px-3 py-2.5 min-h-[44px] outline-none focus:border-indigo-500">
+                                <option value="">Solo registro virtual en sobre</option>
+                                @foreach ($accounts as $acc)
+                                    <option value="{{ $acc->id }}">{{ $acc->name }} ({{ number_format((float) $acc->opening_balance, 2) }} {{ $acc->currency_code }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+
                     <div>
                         <label class="block text-xs font-semibold text-zinc-300 mb-1">Nota del Aporte (opcional)</label>
                         <x-input wire:model="contributionNotes" placeholder="Ej. Ahorro de la primera quincena" />
                     </div>
 
                     <div class="flex justify-end gap-2 pt-3 border-t border-zinc-800">
-                        <x-button wire:click="$toggle('showContributeModal')" type="button" variant="neutral" class="min-h-[44px]">
+                        <x-button wire:click="$set('showContributeModal', false)" type="button" variant="neutral" class="min-h-[44px]">
                             Cancelar
                         </x-button>
                         <x-button type="submit" variant="primary" class="min-h-[44px]">

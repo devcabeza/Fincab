@@ -65,6 +65,18 @@ final class UpdateBudgetItemAction
             $updates['income_category'] = $dto->incomeCategory;
         }
 
+        if ($dto->updateBudgetBucketId) {
+            $updates['budget_bucket_id'] = $dto->budgetBucketId;
+        }
+
+        if ($dto->updateDebtId) {
+            $updates['debt_id'] = $dto->debtId;
+        }
+
+        if ($dto->itemType !== null) {
+            $updates['item_type'] = $dto->itemType;
+        }
+
         $item->update($updates);
 
         return $item->refresh();

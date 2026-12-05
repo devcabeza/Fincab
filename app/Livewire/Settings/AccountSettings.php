@@ -12,13 +12,17 @@ use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Component;
+use Throwable;
 
 #[Layout('layouts.app')]
 #[Title('Configuraciones | Fincab')]
 class AccountSettings extends Component
 {
+    public ?string $errorMessage = null;
+
     public function deleteAccount(DeleteAccountAction $deleteAccountAction, Request $request): mixed
     {
+        $this->errorMessage = null;
         $user = Auth::user();
 
         if (! $user) {
@@ -27,9 +31,15 @@ class AccountSettings extends Component
 
         $userId = $user->id;
 
-        Auth::logout();
+        try {
+            $deleteAccountAction->execute(new DeleteAccountDTO($userId));
+        } catch (Throwable) {
+            $this->errorMessage = 'No se pudo eliminar la cuenta en este momento. Por favor intenta nuevamente.';
 
-        $deleteAccountAction->execute(new DeleteAccountDTO($userId));
+            return null;
+        }
+
+        Auth::logout();
 
         if ($request->hasSession()) {
             $request->session()->invalidate();

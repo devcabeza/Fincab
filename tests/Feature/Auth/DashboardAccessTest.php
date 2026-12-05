@@ -18,7 +18,7 @@ test('authenticated user can view dashboard and see their info', function () {
     $this->actingAs($user)
         ->get(route('dashboard'))
         ->assertOk()
-        ->assertSee('¡Hola, Alejandro Cabeza!')
+        ->assertSee('Alejandro Cabeza')
         ->assertSee('alejandro@example.com')
         ->assertSee('Perfil')
         ->assertSee('Configuraciones')

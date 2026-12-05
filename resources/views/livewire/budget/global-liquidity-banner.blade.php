@@ -25,20 +25,20 @@
         </div>
 
         {{-- Center: Flow Equation --}}
-        <div class="flex items-center gap-2 sm:gap-4 text-xs font-mono">
-            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-xl px-3 py-1.5 flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs font-mono">
+            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-xl px-3 py-1.5 flex items-center gap-1.5 whitespace-nowrap">
                 <span class="text-zinc-400">Entradas:</span>
                 <span class="font-bold text-emerald-400 tabular-nums">+${{ number_format((float) $metrics->totalInflows, 2) }}</span>
             </div>
             <span class="text-zinc-600 font-bold">−</span>
-            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-xl px-3 py-1.5 flex items-center gap-1.5">
+            <div class="bg-zinc-950/60 border border-zinc-800/80 rounded-xl px-3 py-1.5 flex items-center gap-1.5 whitespace-nowrap">
                 <span class="text-zinc-400">Gastos del Mes:</span>
                 <span class="font-bold text-rose-400 tabular-nums">-${{ number_format((float) $metrics->paidExpenses, 2) }}</span>
             </div>
         </div>
 
         {{-- Right: CTA Button --}}
-        <div class="flex items-center justify-end gap-1.5 text-xs font-semibold text-indigo-400 group-hover:text-indigo-300 transition-colors">
+        <div class="flex items-center justify-end gap-1.5 text-xs font-semibold text-indigo-400 group-hover:text-indigo-300 transition-colors whitespace-nowrap shrink-0">
             <span>Ver Desglose</span>
             <svg class="w-4 h-4 transition-transform group-hover:translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
@@ -139,7 +139,7 @@
                                 </div>
                                 <div>
                                     <div class="text-xs font-semibold text-white">Ahorro Mes Anterior</div>
-                                    <div class="text-[10px] text-zinc-400">{{ $metrics->previousPeriodLabel ?? 'Remanente neto' }}</div>
+                                    <div class="text-[10px] text-zinc-400">{{ $metrics->previousPeriodLabel ?? 'Saldo global en cuentas (USD)' }}</div>
                                 </div>
                             </div>
                             <div class="text-sm font-bold font-mono text-emerald-400 tabular-nums">

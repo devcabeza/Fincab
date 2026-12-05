@@ -17,11 +17,11 @@ final class CloneBudgetPeriodAction
     {
         return DB::transaction(function () use ($dto): BudgetPeriod {
             /** @var BudgetPeriod $source */
-            $source = BudgetPeriod::query()->with(['buckets', 'items'])->findOrFail($dto->sourcePeriodId);
+            $source = BudgetPeriod::query()->with(['buckets', 'items.debt', 'items.account'])->findOrFail($dto->sourcePeriodId);
 
             $exists = BudgetPeriod::query()
                 ->where('workspace_id', $source->workspace_id)
-                ->where('period_start', $dto->targetPeriodStart)
+                ->whereDate('period_start', $dto->targetPeriodStart)
                 ->exists();
 
             if ($exists) {
@@ -60,6 +60,10 @@ final class CloneBudgetPeriodAction
             $recurringItems = $source->items->where('is_recurring', true);
 
             foreach ($recurringItems as $item) {
+                if ($item->debt !== null && ! $item->debt->is_active) {
+                    continue;
+                }
+
                 $newBucketId = $item->budget_bucket_id !== null && isset($bucketMap[$item->budget_bucket_id])
                     ? $bucketMap[$item->budget_bucket_id]
                     : null;
@@ -69,12 +73,14 @@ final class CloneBudgetPeriodAction
                 $q1 = $isDiscretionary ? '0.00000000' : (string) $item->amount_q1;
                 $q2 = $isDiscretionary ? '0.00000000' : (string) $item->amount_q2;
 
+                $accountId = ($item->account !== null && ! $item->account->is_active) ? null : $item->account_id;
+
                 BudgetItem::query()->create([
                     'workspace_id' => $source->workspace_id,
                     'budget_period_id' => $newPeriod->id,
                     'budget_bucket_id' => $newBucketId,
                     'debt_id' => $item->debt_id,
-                    'account_id' => $item->account_id,
+                    'account_id' => $accountId,
                     'title' => $item->title,
                     'item_type' => $item->item_type,
                     'income_category' => $item->income_category,

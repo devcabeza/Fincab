@@ -8,16 +8,21 @@ use App\Application\Goal\Actions\ContributeToGoalAction;
 use App\Application\Goal\Actions\CreateGoalAction;
 use App\Application\Goal\Actions\GetGoalsOverviewAction;
 use App\Application\Goal\Actions\SimulateGoalScenarioAction;
+use App\Application\Goal\Actions\UpdateGoalAction;
 use App\Application\Goal\DTOs\ContributeToGoalDTO;
 use App\Application\Goal\DTOs\CreateGoalDTO;
+use App\Application\Goal\DTOs\GoalOverviewDTO;
 use App\Application\Goal\DTOs\SimulateGoalDTO;
+use App\Application\Goal\DTOs\UpdateGoalDTO;
 use App\Domain\Goal\Enums\GoalType;
 use App\Domain\Goal\Exceptions\GoalContributionBlockedByDebtException;
 use App\Domain\Goal\Exceptions\InvalidGoalTargetException;
+use App\Models\Account;
 use App\Models\Goal;
 use App\Models\Workspace;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
+use InvalidArgumentException;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Component;
@@ -32,9 +37,13 @@ class GoalsDashboard extends Component
 
     public bool $showContributeModal = false;
 
+    public bool $showArchived = false;
+
+    public ?int $editingGoalId = null;
+
     public ?int $selectedGoalId = null;
 
-    // Create Goal form state
+    // Create / Edit Goal form state
     public string $name = '';
 
     public string $type = 'target_amount';
@@ -57,6 +66,8 @@ class GoalsDashboard extends Component
     public string $contributionAmount = '';
 
     public string $contributionNotes = '';
+
+    public ?int $contributionAccountId = null;
 
     // What-If Simulator state
     public ?int $simulatingGoalId = null;
@@ -97,7 +108,9 @@ class GoalsDashboard extends Component
 
     public function openCreateModal(): void
     {
+        $this->resetValidation();
         $this->reset([
+            'editingGoalId',
             'name',
             'targetAmount',
             'monthlyTarget',
@@ -113,14 +126,44 @@ class GoalsDashboard extends Component
         $this->showCreateModal = true;
     }
 
-    public function createGoal(CreateGoalAction $action, GetGoalsOverviewAction $overviewAction): void
+    public function openEditGoalModal(int $goalId): void
+    {
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        $goal = Goal::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->findOrFail($goalId);
+
+        $this->resetValidation();
+        $this->feedbackMessage = null;
+        $this->editingGoalId = $goal->id;
+        $this->name = $goal->name;
+        $this->type = $goal->type->value;
+        $this->currencyCode = strtoupper($goal->currency_code);
+        $this->targetAmount = (float) $goal->target_amount > 0 ? number_format((float) $goal->target_amount, 2, '.', '') : '';
+        $this->monthlyTarget = (float) $goal->monthly_target > 0 ? number_format((float) $goal->monthly_target, 2, '.', '') : '';
+        $this->plannedMonthlyQuota = (float) $goal->planned_monthly_quota > 0 ? number_format((float) $goal->planned_monthly_quota, 2, '.', '') : '';
+        $this->startDate = $goal->start_date->toDateString();
+        $this->targetDate = $goal->target_date?->toDateString() ?? now()->addMonths(6)->format('Y-m-d');
+        $this->notes = $goal->notes ?? '';
+        $this->showCreateModal = true;
+    }
+
+    public function createGoal(CreateGoalAction $action, UpdateGoalAction $updateAction, GetGoalsOverviewAction $overviewAction): void
+    {
+        $this->saveGoal($action, $updateAction, $overviewAction);
+    }
+
+    public function saveGoal(CreateGoalAction $createAction, UpdateGoalAction $updateAction, GetGoalsOverviewAction $overviewAction): void
     {
         $this->feedbackMessage = null;
 
         $rules = [
             'name' => 'required|string|min:2|max:120',
             'type' => 'required|in:target_amount,monthly_revenue',
-            'currencyCode' => 'required|string|size:3',
+            'currencyCode' => 'required|in:USD,VES,COP',
         ];
 
         if ($this->type === 'target_amount') {
@@ -136,41 +179,115 @@ class GoalsDashboard extends Component
             'targetAmount.required' => 'El monto objetivo es requerido.',
             'targetAmount.min' => 'El monto debe ser mayor a 0.',
             'targetDate.required' => 'La fecha límite es obligatoria.',
-            'targetDate.after' => 'La fecha límite debe ser posterior a hoy.',
+            'targetDate.after' => 'La fecha límite debe ser posterior a la fecha de inicio.',
             'monthlyTarget.required' => 'El objetivo de facturación mensual es requerido.',
+            'monthlyTarget.min' => 'El objetivo mensual debe ser mayor a 0.',
         ]);
 
         try {
             $goalType = GoalType::from($this->type);
 
-            $action->execute(new CreateGoalDTO(
-                workspaceId: (int) $this->selectedWorkspaceId,
-                name: $this->name,
-                type: $goalType,
-                targetAmount: $this->type === 'target_amount' ? (string) $this->targetAmount : null,
-                monthlyTarget: $this->type === 'monthly_revenue' ? (string) $this->monthlyTarget : null,
-                plannedMonthlyQuota: ! empty($this->plannedMonthlyQuota) ? (string) $this->plannedMonthlyQuota : null,
-                startDate: $this->startDate,
-                targetDate: $this->type === 'target_amount' ? $this->targetDate : null,
-                currencyCode: $this->currencyCode,
-                notes: $this->notes,
-            ));
+            if ($this->editingGoalId !== null) {
+                $updateAction->execute(new UpdateGoalDTO(
+                    workspaceId: (int) $this->selectedWorkspaceId,
+                    goalId: $this->editingGoalId,
+                    name: $this->name,
+                    type: $goalType,
+                    targetAmount: $this->type === 'target_amount' ? (string) $this->targetAmount : null,
+                    monthlyTarget: $this->type === 'monthly_revenue' ? (string) $this->monthlyTarget : null,
+                    plannedMonthlyQuota: $this->plannedMonthlyQuota !== '' ? (string) $this->plannedMonthlyQuota : null,
+                    startDate: $this->startDate,
+                    targetDate: $this->type === 'target_amount' ? $this->targetDate : null,
+                    currencyCode: $this->currencyCode,
+                    notes: $this->notes,
+                ));
+
+                $this->feedbackMessage = 'Meta actualizada correctamente.';
+            } else {
+                $createAction->execute(new CreateGoalDTO(
+                    workspaceId: (int) $this->selectedWorkspaceId,
+                    name: $this->name,
+                    type: $goalType,
+                    targetAmount: $this->type === 'target_amount' ? (string) $this->targetAmount : null,
+                    monthlyTarget: $this->type === 'monthly_revenue' ? (string) $this->monthlyTarget : null,
+                    plannedMonthlyQuota: ! empty($this->plannedMonthlyQuota) ? (string) $this->plannedMonthlyQuota : null,
+                    startDate: $this->startDate,
+                    targetDate: $this->type === 'target_amount' ? $this->targetDate : null,
+                    currencyCode: $this->currencyCode,
+                    notes: $this->notes,
+                ));
+
+                $this->feedbackMessage = 'Meta creada con éxito y añadida a tu plan financiero.';
+            }
 
             $this->showCreateModal = false;
-            $this->feedbackMessage = 'Meta creada con éxito y añadida a tu plan financiero.';
+            $this->editingGoalId = null;
             $this->feedbackType = 'success';
 
             $this->initializeDefaultSimulation($overviewAction);
         } catch (InvalidGoalTargetException $e) {
-            $this->addError('targetAmount', $e->getMessage());
+            if ($this->type === 'monthly_revenue') {
+                $this->addError('monthlyTarget', $e->getMessage());
+            } else {
+                $this->addError('targetAmount', $e->getMessage());
+            }
         }
+    }
+
+    public function deleteGoal(int $goalId, GetGoalsOverviewAction $overviewAction): void
+    {
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        $goal = Goal::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->findOrFail($goalId);
+
+        if ($goal->contributions()->exists()) {
+            $goal->update(['is_active' => false]);
+            $this->feedbackMessage = "Meta «{$goal->name}» archivada para conservar su historial de aportes.";
+        } else {
+            $goalName = $goal->name;
+            $goal->delete();
+            $this->feedbackMessage = "Meta «{$goalName}» eliminada definitivamente.";
+        }
+
+        $this->feedbackType = 'success';
+
+        if ($this->simulatingGoalId === $goalId) {
+            $this->simulatingGoalId = null;
+            $this->simulationResult = null;
+        }
+
+        $this->initializeDefaultSimulation($overviewAction);
+    }
+
+    public function restoreGoal(int $goalId, GetGoalsOverviewAction $overviewAction): void
+    {
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        $goal = Goal::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->findOrFail($goalId);
+
+        $goal->update(['is_active' => true]);
+
+        $this->feedbackMessage = "Meta «{$goal->name}» restaurada a tus objetivos activos.";
+        $this->feedbackType = 'success';
+
+        $this->initializeDefaultSimulation($overviewAction);
     }
 
     public function openContributeModal(int $goalId): void
     {
+        $this->resetValidation();
         $this->selectedGoalId = $goalId;
         $this->contributionAmount = '';
         $this->contributionNotes = '';
+        $this->contributionAccountId = null;
         $this->feedbackMessage = null;
         $this->showContributeModal = true;
     }
@@ -179,6 +296,7 @@ class GoalsDashboard extends Component
     {
         $this->validate([
             'contributionAmount' => 'required|numeric|min:0.01',
+            'contributionAccountId' => 'nullable|integer',
         ], [
             'contributionAmount.required' => 'El monto a apartar es requerido.',
             'contributionAmount.min' => 'El monto debe ser mayor a cero.',
@@ -190,14 +308,23 @@ class GoalsDashboard extends Component
                 goalId: (int) $this->selectedGoalId,
                 amount: (string) $this->contributionAmount,
                 notes: $this->contributionNotes,
+                accountId: $this->contributionAccountId ? (int) $this->contributionAccountId : null,
             ));
 
+            $usedAccount = $this->contributionAccountId !== null;
             $this->showContributeModal = false;
-            $this->feedbackMessage = 'Aporte registrado correctamente en tu sobre virtual.';
+            $this->contributionAccountId = null;
+            $this->feedbackMessage = $usedAccount
+                ? 'Aporte registrado y descontado de tu cuenta correctamente.'
+                : 'Aporte registrado correctamente en tu sobre virtual.';
             $this->feedbackType = 'success';
 
+            if ($usedAccount) {
+                $this->dispatch('account-updated');
+            }
+
             $this->initializeDefaultSimulation($overviewAction);
-        } catch (GoalContributionBlockedByDebtException $e) {
+        } catch (GoalContributionBlockedByDebtException|InvalidArgumentException $e) {
             $this->feedbackMessage = $e->getMessage();
             $this->feedbackType = 'error';
         }
@@ -205,9 +332,20 @@ class GoalsDashboard extends Component
 
     public function selectGoalForSimulation(int $goalId, SimulateGoalScenarioAction $simulateAction): void
     {
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        $goal = Goal::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->find($goalId);
+
+        if (! $goal) {
+            return;
+        }
+
         $this->simulatingGoalId = $goalId;
-        $goal = Goal::query()->find($goalId);
-        if ($goal && bccomp((string) $goal->planned_monthly_quota, '0', 8) > 0) {
+        if (bccomp((string) $goal->planned_monthly_quota, '0', 8) > 0) {
             $this->simulatedMonthly = (string) round((float) $goal->planned_monthly_quota, 2);
         } else {
             $this->simulatedMonthly = '100.00';
@@ -228,7 +366,7 @@ class GoalsDashboard extends Component
 
     public function runSimulation(SimulateGoalScenarioAction $simulateAction): void
     {
-        if (! $this->simulatingGoalId) {
+        if (! $this->simulatingGoalId || ! $this->selectedWorkspaceId) {
             $this->simulationResult = null;
 
             return;
@@ -247,6 +385,7 @@ class GoalsDashboard extends Component
                 goalId: $this->simulatingGoalId,
                 simulatedMonthlyContribution: $monthly,
                 oneOffContribution: $oneOff,
+                workspaceId: $this->selectedWorkspaceId,
             ));
         } catch (\Throwable) {
             $this->simulationResult = null;
@@ -260,7 +399,8 @@ class GoalsDashboard extends Component
             if (! empty($overview->sinkingFundGoals)) {
                 $firstGoal = $overview->sinkingFundGoals[0];
                 $this->simulatingGoalId = (int) $firstGoal['id'];
-                $this->simulatedMonthly = (string) round((float) $firstGoal['planned_monthly_quota'], 2);
+                $quota = (float) $firstGoal['planned_monthly_quota'];
+                $this->simulatedMonthly = $quota >= 1 ? (string) round($quota, 2) : '100.00';
                 $this->simulatedOneOff = '0.00';
                 $this->runSimulation(app(SimulateGoalScenarioAction::class));
             }
@@ -269,10 +409,31 @@ class GoalsDashboard extends Component
 
     public function render(GetGoalsOverviewAction $overviewAction): View
     {
-        $overview = $overviewAction->execute((int) $this->selectedWorkspaceId);
+        $overview = $this->selectedWorkspaceId
+            ? $overviewAction->execute($this->selectedWorkspaceId)
+            : new GoalOverviewDTO([], null, false, '0.00', 0, 0);
+
+        $accounts = $this->selectedWorkspaceId
+            ? Account::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get()
+            : collect();
+
+        $archivedGoals = $this->selectedWorkspaceId
+            ? Goal::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->where('is_active', false)
+                ->withCount('contributions')
+                ->latest('updated_at')
+                ->get()
+            : collect();
 
         return view('livewire.goals.goals-dashboard', [
             'overview' => $overview,
+            'accounts' => $accounts,
+            'archivedGoals' => $archivedGoals,
         ]);
     }
 }
