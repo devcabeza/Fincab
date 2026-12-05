@@ -80,61 +80,41 @@ final class GetLiquidityMetricsAction
         /** @var BudgetPeriod|null $prevPeriod */
         $prevPeriod = BudgetPeriod::query()
             ->where('workspace_id', $workspaceId)
-            ->where('period_start', '<', $period->period_start)
-            ->with('items')
+            ->whereDate('period_start', '<', $period->period_start)
             ->latest('period_start')
             ->first();
 
-        if ($prevPeriod !== null) {
-            $prevIncomes = '0.00000000';
-            $prevExpenses = '0.00000000';
+        /** @var Collection<int, Account> $accounts */
+        $accounts = Account::query()
+            ->where('workspace_id', $workspaceId)
+            ->where('is_active', true)
+            ->get();
 
-            foreach ($prevPeriod->items as $prevItem) {
-                $prevTotal = bcadd($this->toNumeric($prevItem->amount_q1), $this->toNumeric($prevItem->amount_q2), 8);
-                if ($prevItem->item_type === 'income') {
-                    $prevIncomes = bcadd($prevIncomes, $prevTotal, 8);
-                } elseif ($prevItem->item_type === 'expense') {
-                    $prevExpenses = bcadd($prevExpenses, $prevTotal, 8);
+        $totalAccBalanceUsd = '0.00000000';
+        foreach ($accounts as $acc) {
+            $totalAccBalanceUsd = bcadd($totalAccBalanceUsd, $this->toNumeric($acc->getBalanceInUsd()), 8);
+        }
+
+        $accBalance = $totalAccBalanceUsd;
+
+        if ((float) $accBalance > 0 || $accounts->isNotEmpty()) {
+            $periodItemIds = $period->items->pluck('id')->filter()->all();
+            if (! empty($periodItemIds)) {
+                $periodTxNet = FinancialTransaction::query()
+                    ->where('workspace_id', $workspaceId)
+                    ->whereIn('budget_item_id', $periodItemIds)
+                    ->selectRaw("SUM(CASE WHEN transaction_type = 'income' THEN amount_usd ELSE -amount_usd END) as net_impact")
+                    ->value('net_impact');
+
+                if ($periodTxNet !== null && is_numeric($periodTxNet)) {
+                    $accBalance = (float) $accBalance - (float) $periodTxNet;
                 }
             }
 
-            $diff = bcsub($prevIncomes, $prevExpenses, 8);
-            if (bccomp($diff, '0', 8) > 0) {
-                $previousPeriodSavings = $diff;
-            }
-
-            $previousPeriodLabel = Carbon::parse($prevPeriod->period_start)->translatedFormat('F Y');
-        } else {
-            /** @var Collection<int, Account> $accounts */
-            $accounts = Account::query()
-                ->where('workspace_id', $workspaceId)
-                ->where('is_active', true)
-                ->get();
-
-            $totalAccBalanceUsd = '0.00000000';
-            foreach ($accounts as $acc) {
-                $totalAccBalanceUsd = bcadd($totalAccBalanceUsd, $this->toNumeric($acc->getBalanceInUsd()), 8);
-            }
-
-            $accBalance = $totalAccBalanceUsd;
-
-            if ((float) $accBalance > 0) {
-                $periodItemIds = $period->items->pluck('id')->filter()->all();
-                if (! empty($periodItemIds)) {
-                    $periodTxNet = FinancialTransaction::query()
-                        ->where('workspace_id', $workspaceId)
-                        ->whereIn('budget_item_id', $periodItemIds)
-                        ->selectRaw("SUM(CASE WHEN transaction_type = 'income' THEN amount_usd ELSE -amount_usd END) as net_impact")
-                        ->value('net_impact');
-
-                    if ($periodTxNet !== null && is_numeric($periodTxNet)) {
-                        $accBalance = (float) $accBalance - (float) $periodTxNet;
-                    }
-                }
-
-                $previousPeriodSavings = number_format(max(0.0, (float) $accBalance), 8, '.', '');
-                $previousPeriodLabel = 'Cuentas / Saldo Inicial';
-            }
+            $previousPeriodSavings = number_format(max(0.0, (float) $accBalance), 8, '.', '');
+            $previousPeriodLabel = $prevPeriod !== null
+                ? 'Cuentas USD · Arrastre de '.Carbon::parse($prevPeriod->period_start)->translatedFormat('F Y')
+                : 'Cuentas / Saldo Inicial (USD)';
         }
 
         $totalInflows = bcadd($currentIncomesTotal, $previousPeriodSavings, 8);

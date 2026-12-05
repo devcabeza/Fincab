@@ -1,36 +1,26 @@
 <div class="min-h-screen-safe flex flex-col w-full max-w-full">
-    {{-- Top Navbar with Safe Area Support --}}
-    <header class="border-b border-zinc-800/80 bg-zinc-900/80 backdrop-blur-xl sticky top-0 z-30 pt-safe">
-        <div class="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <a
-                    href="{{ route('dashboard') }}"
-                    class="w-10 h-10 rounded-xl bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center text-zinc-300 hover:text-white transition-all active:scale-95 select-none"
-                    aria-label="Volver al dashboard"
-                >
-                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
-                    </svg>
-                </a>
-                <h1 class="font-bold text-lg tracking-tight text-white select-none">Configuraciones</h1>
-            </div>
-
-            <div class="flex items-center gap-2">
-                <a
-                    href="{{ route('profile') }}"
-                    class="px-3 py-2 text-xs font-semibold rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-all min-h-[44px] flex items-center gap-2 active:scale-95 select-none"
-                >
-                    <svg class="w-4 h-4 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-                    </svg>
-                    <span>Mi Perfil</span>
-                </a>
-            </div>
-        </div>
-    </header>
+    <x-app-header title="Configuraciones" active="settings" maxWidth="max-w-4xl">
+        <x-slot:actions>
+            <a
+                href="{{ route('profile') }}"
+                class="px-3 py-2 text-xs font-semibold rounded-xl bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-all min-h-[44px] flex items-center gap-2 active:scale-95 select-none"
+            >
+                <svg class="w-4 h-4 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
+                </svg>
+                <span>Mi Perfil</span>
+            </a>
+        </x-slot:actions>
+    </x-app-header>
 
     {{-- Main Content --}}
     <div class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-6">
+        @if ($errorMessage)
+            <x-alert wire:key="settings-error-alert" variant="error" :dismissible="true">
+                {{ $errorMessage }}
+            </x-alert>
+        @endif
+
         {{-- Security & Authentication Card --}}
         <x-card title="Seguridad y Autenticación">
             <div class="space-y-4">
@@ -117,6 +107,6 @@
         </x-slot:actions>
     </x-modal>
 
-    {{-- Mobile bottom navigation (native app pattern) --}}
+    {{-- Mobile bottom navigation --}}
     <x-app-bottom-nav />
 </div>

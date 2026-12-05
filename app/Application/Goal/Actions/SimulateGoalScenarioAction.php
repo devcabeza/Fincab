@@ -34,8 +34,14 @@ final class SimulateGoalScenarioAction
      */
     public function execute(SimulateGoalDTO $dto): array
     {
+        $query = Goal::query();
+
+        if ($dto->workspaceId !== null) {
+            $query->where('workspace_id', $dto->workspaceId);
+        }
+
         /** @var Goal $goal */
-        $goal = Goal::query()->findOrFail($dto->goalId);
+        $goal = $query->findOrFail($dto->goalId);
 
         if ($goal->type !== GoalType::TargetAmount) {
             throw new InvalidArgumentException('El simulador What-If aplica únicamente a metas con monto objetivo acumulativo.');

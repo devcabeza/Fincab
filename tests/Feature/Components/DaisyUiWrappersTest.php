@@ -47,14 +47,16 @@ test('button component renders loading spinner when loading is true', function (
         ->toContain('disabled');
 });
 
-test('input component renders with label, bordered style, and attributes', function () {
+test('input component renders with label, dark surface style, and attributes', function () {
     $html = Blade::render('<x-input name="email" label="Correo" placeholder="test@example.com" wire:model="email" />');
 
     expect($html)
         ->toContain('Correo')
         ->toContain('name="email"')
-        ->toContain('input')
-        ->toContain('input-bordered')
+        ->toContain('<input')
+        ->toContain('bg-zinc-950/90')
+        ->toContain('text-zinc-100')
+        ->toContain('border-zinc-700/80')
         ->toContain('wire:model="email"');
 });
 
@@ -66,7 +68,8 @@ test('input component displays validation error when present', function () {
     $html = Blade::render('<x-input name="email" label="Correo" />');
 
     expect($html)
-        ->toContain('input-error')
+        ->toContain('border-rose-500/80')
+        ->toContain('text-rose-100')
         ->toContain('El correo es obligatorio');
 });
 
@@ -74,7 +77,8 @@ test('input component accepts explicit error prop', function () {
     $html = Blade::render('<x-input name="email" error="Error específico" />');
 
     expect($html)
-        ->toContain('input-error')
+        ->toContain('border-rose-500/80')
+        ->toContain('text-rose-100')
         ->toContain('Error específico');
 });
 
@@ -175,8 +179,10 @@ test('select component renders options, label, and attributes', function () {
     expect($html)
         ->toContain('Rol')
         ->toContain('name="role"')
-        ->toContain('select')
-        ->toContain('select-bordered')
+        ->toContain('<select')
+        ->toContain('bg-zinc-950/90')
+        ->toContain('text-zinc-100')
+        ->toContain('border-zinc-700/80')
         ->toContain('value="admin"')
         ->toContain('Administrador');
 });
@@ -188,8 +194,10 @@ test('textarea component renders label, rows, and slot content', function () {
         ->toContain('Biografía')
         ->toContain('name="bio"')
         ->toContain('rows="4"')
-        ->toContain('textarea')
-        ->toContain('textarea-bordered')
+        ->toContain('<textarea')
+        ->toContain('bg-zinc-950/90')
+        ->toContain('text-zinc-100')
+        ->toContain('border-zinc-700/80')
         ->toContain('Texto de prueba');
 });
 
@@ -224,7 +232,8 @@ test('file-input component renders with label and file classes', function () {
         ->toContain('type="file"')
         ->toContain('name="document"')
         ->toContain('file-input')
-        ->toContain('file-input-bordered')
+        ->toContain('bg-zinc-950/90')
+        ->toContain('border-zinc-700/80')
         ->toContain('Subir Archivo');
 });
 

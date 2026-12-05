@@ -18,5 +18,10 @@ final readonly class UpdateBudgetItemDTO
         public bool $updateAccountId = false,
         public ?string $incomeCategory = null,
         public bool $updateIncomeCategory = false,
+        public ?int $budgetBucketId = null,
+        public bool $updateBudgetBucketId = false,
+        public ?int $debtId = null,
+        public bool $updateDebtId = false,
+        public ?string $itemType = null,
     ) {}
 }
