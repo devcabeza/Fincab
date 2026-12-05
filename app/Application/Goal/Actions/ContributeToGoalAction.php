@@ -9,8 +9,11 @@ use App\Domain\Goal\Enums\GoalStatus;
 use App\Domain\Goal\Enums\GoalType;
 use App\Domain\Goal\Services\DebtGatekeeper;
 use App\Domain\Goal\Services\GoalPacingCalculator;
+use App\Models\Account;
 use App\Models\BudgetItem;
+use App\Models\CurrencyRate;
 use App\Models\Debt;
+use App\Models\FinancialTransaction;
 use App\Models\Goal;
 use App\Models\GoalContribution;
 use Carbon\CarbonImmutable;
@@ -61,10 +64,58 @@ final class ContributeToGoalAction
 
             $occurredAt = $dto->occurredAt ? CarbonImmutable::parse($dto->occurredAt) : CarbonImmutable::now();
 
+            $transactionId = null;
+            if ($dto->accountId !== null) {
+                /** @var Account $account */
+                $account = Account::query()
+                    ->where('workspace_id', $dto->workspaceId)
+                    ->where('is_active', true)
+                    ->lockForUpdate()
+                    ->findOrFail($dto->accountId);
+
+                $goalToUsd = CurrencyRate::getMultiplier($goal->currency_code, 'USD');
+                if ($goalToUsd === null || ! is_numeric($goalToUsd) || (float) $goalToUsd <= 0) {
+                    throw new InvalidArgumentException("Falta una tasa de cambio activa de {$goal->currency_code} a USD.");
+                }
+
+                $amountUsd = bcmul($amount, $goalToUsd, 8);
+
+                if (strtoupper($account->currency_code) === strtoupper($goal->currency_code)) {
+                    $accountDebit = $amount;
+                } else {
+                    $accToUsd = CurrencyRate::getMultiplier($account->currency_code, 'USD');
+                    if ($accToUsd === null || ! is_numeric($accToUsd) || (float) $accToUsd <= 0) {
+                        throw new InvalidArgumentException("Falta una tasa de cambio activa de {$account->currency_code} a USD.");
+                    }
+                    $accountDebit = bcdiv($amountUsd, $accToUsd, 8);
+                }
+
+                $account->update([
+                    'opening_balance' => bcsub((string) $account->opening_balance, $accountDebit, 8),
+                ]);
+
+                /** @var FinancialTransaction $tx */
+                $tx = FinancialTransaction::query()->create([
+                    'workspace_id' => $dto->workspaceId,
+                    'account_id' => $account->id,
+                    'transaction_type' => 'expense',
+                    'amount_original' => $amount,
+                    'currency_code' => $goal->currency_code,
+                    'exchange_rate_to_usd' => $goalToUsd,
+                    'amount_usd' => $amountUsd,
+                    'account_amount' => '-'.$accountDebit,
+                    'account_currency_code' => $account->currency_code,
+                    'occurred_at' => $occurredAt,
+                    'notes' => 'Aporte a meta: '.$goal->name.($dto->notes ? ' — '.trim($dto->notes) : ''),
+                ]);
+                $transactionId = $tx->id;
+            }
+
             /** @var GoalContribution $contribution */
             $contribution = GoalContribution::query()->create([
                 'workspace_id' => $dto->workspaceId,
                 'goal_id' => $goal->id,
+                'financial_transaction_id' => $transactionId,
                 'amount' => $amount,
                 'currency_code' => $goal->currency_code,
                 'occurred_at' => $occurredAt,

@@ -5,9 +5,20 @@ declare(strict_types=1);
 namespace App\Infrastructure\Persistence\Eloquent\Repositories;
 
 use App\Domain\User\Models\User as DomainUser;
+use App\Models\Account;
+use App\Models\BudgetBucket;
+use App\Models\BudgetItem;
+use App\Models\BudgetPeriod;
+use App\Models\Debt;
+use App\Models\DebtPayment;
+use App\Models\FinancialTransaction;
+use App\Models\Goal;
+use App\Models\GoalContribution;
 use App\Models\User as EloquentUser;
+use App\Models\Workspace;
 use App\Ports\Out\Persistence\UserRepositoryInterface;
 use DateTimeImmutable;
+use Illuminate\Support\Facades\DB;
 
 final class EloquentUserRepository implements UserRepositoryInterface
 {
@@ -71,7 +82,71 @@ final class EloquentUserRepository implements UserRepositoryInterface
 
     public function delete(int|string $id): void
     {
-        EloquentUser::where('id', $id)->delete();
+        DB::transaction(function () use ($id): void {
+            $workspaceIds = Workspace::query()
+                ->where('owner_id', $id)
+                ->pluck('id');
+
+            if ($workspaceIds->isNotEmpty()) {
+                $txIds = FinancialTransaction::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->pluck('id');
+
+                if ($txIds->isNotEmpty()) {
+                    DebtPayment::query()
+                        ->whereIn('financial_transaction_id', $txIds)
+                        ->delete();
+                }
+
+                $debtIds = Debt::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->pluck('id');
+
+                if ($debtIds->isNotEmpty()) {
+                    DebtPayment::query()
+                        ->whereIn('debt_id', $debtIds)
+                        ->delete();
+                }
+
+                FinancialTransaction::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                GoalContribution::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                Goal::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                BudgetItem::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                BudgetBucket::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                BudgetPeriod::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                Debt::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                Account::query()
+                    ->whereIn('workspace_id', $workspaceIds)
+                    ->delete();
+
+                Workspace::query()
+                    ->whereIn('id', $workspaceIds)
+                    ->delete();
+            }
+
+            EloquentUser::where('id', $id)->delete();
+        });
     }
 
     private function toDomain(EloquentUser $model): DomainUser

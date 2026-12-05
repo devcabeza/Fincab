@@ -1,5 +1,7 @@
 @import 'tailwindcss';
-@plugin 'daisyui';
+@plugin 'daisyui' {
+    themes: dark --default;
+}
 
 @source '../views';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
@@ -18,6 +20,7 @@ html, body {
     overflow-x: hidden;
     max-width: 100vw;
     width: 100%;
+    color-scheme: dark;
 }
 
 /* Mobile Safe Area Utilities */

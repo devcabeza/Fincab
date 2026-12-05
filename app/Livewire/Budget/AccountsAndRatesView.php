@@ -6,11 +6,13 @@ namespace App\Livewire\Budget;
 
 use App\Application\Budget\Actions\SyncExchangeRatesAction;
 use App\Models\Account;
+use App\Models\BudgetItem;
 use App\Models\CurrencyRate;
 use App\Models\FinancialTransaction;
 use App\Models\Workspace;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
@@ -21,6 +23,8 @@ use Livewire\Component;
 class AccountsAndRatesView extends Component
 {
     public ?int $selectedWorkspaceId = null;
+
+    public bool $showArchived = false;
 
     public string $newAccountName = '';
 
@@ -48,6 +52,8 @@ class AccountsAndRatesView extends Component
 
     public ?int $editingAccountId = null;
 
+    public bool $editingAccountHasHistory = false;
+
     public string $editAccountName = '';
 
     public string $editAccountCurrency = 'USD';
@@ -55,6 +61,12 @@ class AccountsAndRatesView extends Component
     public string $editAccountBalance = '0.00';
 
     public ?int $filterAccountId = null;
+
+    public string $manualRateCurrency = 'VES';
+
+    public string $manualRateSource = 'paralelo';
+
+    public string $manualRateQuote = '';
 
     public string $feedbackMessage = '';
 
@@ -78,19 +90,29 @@ class AccountsAndRatesView extends Component
 
     public function openCreateAccountModal(): void
     {
+        $this->resetErrorBag();
         $this->reset(['newAccountName', 'newAccountBalance']);
         $this->newAccountCurrency = 'USD';
+        $this->newAccountBalance = '0.00';
         $this->showCreateAccountModal = true;
     }
 
     public function createAccount(): void
     {
+        $this->newAccountName = trim($this->newAccountName);
+
         $this->validate([
-            'newAccountName' => 'required|string|max:255',
+            'newAccountName' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('accounts', 'name')->where('workspace_id', $this->selectedWorkspaceId),
+            ],
             'newAccountCurrency' => 'required|string|in:USD,VES,COP',
             'newAccountBalance' => 'required|numeric',
         ], [
             'newAccountName.required' => 'El nombre de la cuenta es obligatorio.',
+            'newAccountName.unique' => 'Ya existe una cuenta con ese nombre en este workspace.',
             'newAccountCurrency.required' => 'La moneda es obligatoria.',
             'newAccountCurrency.in' => 'La moneda debe ser USD, VES o COP.',
             'newAccountBalance.required' => 'El saldo inicial es obligatorio.',
@@ -99,38 +121,60 @@ class AccountsAndRatesView extends Component
         if ($this->selectedWorkspaceId) {
             Account::query()->create([
                 'workspace_id' => $this->selectedWorkspaceId,
-                'name' => trim($this->newAccountName),
+                'name' => $this->newAccountName,
                 'currency_code' => strtoupper($this->newAccountCurrency),
-                'opening_balance' => (string) $this->newAccountBalance,
+                'opening_balance' => $this->toNumeric($this->newAccountBalance),
+                'is_active' => true,
             ]);
 
             $this->reset(['newAccountName', 'newAccountBalance', 'showCreateAccountModal']);
             $this->feedbackMessage = 'Cuenta creada correctamente.';
+            $this->dispatch('account-updated');
         }
     }
 
     public function openEditAccountModal(int $accountId): void
     {
-        /** @var Account $account */
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        /** @var Account|null $account */
         $account = Account::query()
             ->where('workspace_id', $this->selectedWorkspaceId)
-            ->findOrFail($accountId);
+            ->find($accountId);
 
+        if (! $account) {
+            return;
+        }
+
+        $this->resetErrorBag();
         $this->editingAccountId = $account->id;
+        $this->editingAccountHasHistory = $account->transactions()->exists() || $account->counterTransactions()->exists();
         $this->editAccountName = $account->name;
         $this->editAccountCurrency = $account->currency_code;
-        $this->editAccountBalance = (string) $account->opening_balance;
+        $this->editAccountBalance = number_format((float) $account->opening_balance, 2, '.', '');
         $this->showEditAccountModal = true;
     }
 
     public function updateAccount(): void
     {
+        $this->editAccountName = trim($this->editAccountName);
+
         $this->validate([
-            'editAccountName' => 'required|string|max:255',
+            'editAccountName' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('accounts', 'name')
+                    ->where('workspace_id', $this->selectedWorkspaceId)
+                    ->ignore($this->editingAccountId),
+            ],
             'editAccountCurrency' => 'required|string|in:USD,VES,COP',
             'editAccountBalance' => 'required|numeric',
         ], [
             'editAccountName.required' => 'El nombre de la cuenta es obligatorio.',
+            'editAccountName.unique' => 'Ya existe otra cuenta con ese nombre en este workspace.',
             'editAccountCurrency.required' => 'La moneda es obligatoria.',
             'editAccountCurrency.in' => 'La moneda debe ser USD, VES o COP.',
             'editAccountBalance.required' => 'El saldo vivo es obligatorio.',
@@ -140,19 +184,27 @@ class AccountsAndRatesView extends Component
             return;
         }
 
-        /** @var Account $account */
+        /** @var Account|null $account */
         $account = Account::query()
             ->where('workspace_id', $this->selectedWorkspaceId)
-            ->findOrFail($this->editingAccountId);
+            ->find($this->editingAccountId);
+
+        if (! $account) {
+            return;
+        }
+
+        $hasHistory = $account->transactions()->exists() || $account->counterTransactions()->exists();
 
         $account->update([
-            'name' => trim($this->editAccountName),
-            'currency_code' => strtoupper($this->editAccountCurrency),
-            'opening_balance' => (string) $this->editAccountBalance,
+            'name' => $this->editAccountName,
+            'currency_code' => $hasHistory ? $account->currency_code : strtoupper($this->editAccountCurrency),
+            'opening_balance' => $this->toNumeric($this->editAccountBalance),
         ]);
 
         $this->showEditAccountModal = false;
+        $this->editingAccountHasHistory = false;
         $this->feedbackMessage = 'Cuenta actualizada correctamente.';
+        $this->dispatch('account-updated');
     }
 
     public function deleteAccount(int $accountId): void
@@ -161,23 +213,108 @@ class AccountsAndRatesView extends Component
             return;
         }
 
-        /** @var Account $account */
+        /** @var Account|null $account */
         $account = Account::query()
             ->where('workspace_id', $this->selectedWorkspaceId)
-            ->findOrFail($accountId);
+            ->find($accountId);
 
-        $account->delete();
-        $this->feedbackMessage = 'Cuenta eliminada correctamente.';
+        if (! $account) {
+            return;
+        }
+
+        $hasHistory = $account->transactions()->exists()
+            || $account->counterTransactions()->exists()
+            || BudgetItem::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->where('account_id', $account->id)
+                ->exists();
+
+        if ($hasHistory) {
+            $account->update(['is_active' => false]);
+            if ($this->filterAccountId === $account->id) {
+                $this->filterAccountId = null;
+            }
+            $this->feedbackMessage = "Cuenta \"{$account->name}\" archivada (se conserva su historial de movimientos).";
+        } else {
+            $name = $account->name;
+            $account->delete();
+            $this->feedbackMessage = "Cuenta \"{$name}\" eliminada correctamente.";
+        }
+
+        $this->dispatch('account-updated');
+    }
+
+    public function restoreAccount(int $accountId): void
+    {
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        /** @var Account|null $account */
+        $account = Account::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->find($accountId);
+
+        if (! $account) {
+            return;
+        }
+
+        $account->update(['is_active' => true]);
+        $this->feedbackMessage = "Cuenta \"{$account->name}\" reactivada.";
+        $this->dispatch('account-updated');
     }
 
     public function syncLiveRates(SyncExchangeRatesAction $syncAction): void
     {
         $syncAction->execute();
         $this->feedbackMessage = '¡Tasas de cambio sincronizadas en vivo con éxito (BCV, Paralelo, Binance y COP)!';
+        $this->dispatch('account-updated');
+    }
+
+    public function updatedManualRateCurrency(string $val): void
+    {
+        if ($val === 'COP' && ! in_array($this->manualRateSource, ['official', 'binance'], true)) {
+            $this->manualRateSource = 'official';
+        } elseif ($val === 'VES' && ! in_array($this->manualRateSource, ['bcv', 'paralelo', 'binance'], true)) {
+            $this->manualRateSource = 'paralelo';
+        }
+    }
+
+    public function saveManualRate(): void
+    {
+        $this->validate([
+            'manualRateCurrency' => 'required|in:VES,COP',
+            'manualRateSource' => 'required|in:bcv,paralelo,binance,official',
+            'manualRateQuote' => 'required|numeric|gt:0',
+        ], [
+            'manualRateQuote.required' => 'Ingresa una cotización válida mayor a 0.',
+            'manualRateQuote.gt' => 'La tasa debe ser mayor a 0.',
+        ]);
+
+        $quote = bcadd($this->toNumeric($this->manualRateQuote), '0', 8);
+        $rate = bcdiv('1', $quote, 12);
+
+        CurrencyRate::query()->updateOrCreate(
+            [
+                'from_currency' => $this->manualRateCurrency,
+                'to_currency' => 'USD',
+                'source' => $this->manualRateSource,
+                'effective_on' => now()->toDateString(),
+            ],
+            [
+                'quote_rate' => $quote,
+                'rate' => $rate,
+            ],
+        );
+
+        $this->manualRateQuote = '';
+        $this->feedbackMessage = "Tasa {$this->manualRateCurrency} ({$this->manualRateSource}) actualizada a {$quote}.";
+        $this->dispatch('account-updated');
     }
 
     public function openTransferModal(): void
     {
+        $this->resetErrorBag();
         $this->reset(['fromAccountId', 'toAccountId', 'transferAmount', 'transferNotes', 'customExchangeRate']);
         $this->transferRateSource = 'bcv';
         $this->showTransferModal = true;
@@ -206,14 +343,16 @@ class AccountsAndRatesView extends Component
             return;
         }
 
+        if ($this->transferRateSource === 'custom') {
+            return;
+        }
+
         if (in_array($fromCur, ['USD', 'VES'], true) && in_array($toCur, ['USD', 'VES'], true)) {
-            if ($this->transferRateSource !== 'custom') {
-                $this->transferRateSource = 'bcv';
-            }
+            $this->transferRateSource = 'bcv';
         } elseif (in_array($fromCur, ['USD', 'COP'], true) && in_array($toCur, ['USD', 'COP'], true)) {
-            if ($this->transferRateSource !== 'custom') {
-                $this->transferRateSource = 'official';
-            }
+            $this->transferRateSource = 'official';
+        } else {
+            $this->transferRateSource = 'auto';
         }
     }
 
@@ -284,7 +423,6 @@ class AccountsAndRatesView extends Component
             ];
         }
 
-        // Cross-currency transfer
         $quote = '1.00';
         $label = '';
         $source = $this->transferRateSource;
@@ -293,7 +431,9 @@ class AccountsAndRatesView extends Component
             $quote = is_numeric($this->customExchangeRate) && (float) $this->customExchangeRate > 0
                 ? (string) $this->customExchangeRate
                 : '1.00';
-            $label = "Tasa manual: {$quote}";
+            $label = in_array('USD', [$fromCur, $toCur], true)
+                ? "1 USD = {$quote} ".($fromCur === 'USD' ? $toCur : $fromCur).' (Manual)'
+                : "1 {$fromCur} = {$quote} {$toCur} (Manual)";
         } elseif (in_array($fromCur, ['USD', 'VES'], true) && in_array($toCur, ['USD', 'VES'], true)) {
             $val = match ($source) {
                 'paralelo' => CurrencyRate::getQuote('VES', 'USD', 'paralelo'),
@@ -394,6 +534,7 @@ class AccountsAndRatesView extends Component
             'toAccountId.required' => 'La cuenta de destino es obligatoria.',
             'toAccountId.different' => 'La cuenta de destino debe ser distinta a la de origen.',
             'transferAmount.required' => 'El monto a transferir debe ser mayor a 0.',
+            'transferAmount.gt' => 'El monto a transferir debe ser mayor a 0.',
             'customExchangeRate.required' => 'La tasa personalizada es obligatoria para transferencias entre diferentes monedas.',
             'customExchangeRate.gt' => 'La tasa personalizada debe ser mayor a 0.',
         ]);
@@ -406,11 +547,13 @@ class AccountsAndRatesView extends Component
             /** @var Account $fromAccount */
             $fromAccount = Account::query()
                 ->where('workspace_id', $this->selectedWorkspaceId)
+                ->lockForUpdate()
                 ->findOrFail($this->fromAccountId);
 
             /** @var Account $toAccount */
             $toAccount = Account::query()
                 ->where('workspace_id', $this->selectedWorkspaceId)
+                ->lockForUpdate()
                 ->findOrFail($this->toAccountId);
 
             $amount = $this->toNumeric($this->transferAmount);
@@ -448,44 +591,61 @@ class AccountsAndRatesView extends Component
 
         $this->reset(['fromAccountId', 'toAccountId', 'transferAmount', 'transferNotes', 'customExchangeRate', 'showTransferModal']);
         $this->feedbackMessage = 'Transferencia realizada con éxito.';
+        $this->dispatch('account-updated');
     }
 
     public function render(): View
     {
         $accounts = $this->selectedWorkspaceId
-            ? Account::query()->where('workspace_id', $this->selectedWorkspaceId)->get()
+            ? Account::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->where('is_active', true)
+                ->orderBy('currency_code')
+                ->orderBy('name')
+                ->get()
             : collect();
 
-        $rates = CurrencyRate::query()->latest('effective_on')->get();
+        $archivedAccounts = $this->selectedWorkspaceId
+            ? Account::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->where('is_active', false)
+                ->orderBy('name')
+                ->get()
+            : collect();
+
+        $allWorkspaceAccounts = $accounts->merge($archivedAccounts);
 
         $txQuery = FinancialTransaction::query()
             ->where('workspace_id', $this->selectedWorkspaceId)
             ->with(['account', 'counterAccount', 'budgetItem']);
 
         if ($this->filterAccountId) {
-            $txQuery->where(function ($q) {
+            $txQuery->where(function ($q): void {
                 $q->where('account_id', $this->filterAccountId)
                     ->orWhere('counter_account_id', $this->filterAccountId);
             });
         }
 
         $recentTransactions = $this->selectedWorkspaceId
-            ? $txQuery->latest('occurred_at')->take(25)->get()
+            ? $txQuery->latest('occurred_at')->latest('id')->take(25)->get()
             : collect();
 
         $latestBcv = CurrencyRate::getQuote('VES', 'USD', 'bcv');
         $latestParalelo = CurrencyRate::getQuote('VES', 'USD', 'paralelo');
         $latestBinanceVes = CurrencyRate::getQuote('VES', 'USD', 'binance');
         $latestCop = CurrencyRate::getQuote('COP', 'USD', 'official') ?? CurrencyRate::getQuote('COP', 'USD', 'binance');
+        $latestCopBinance = CurrencyRate::getQuote('COP', 'USD', 'binance');
 
         return view('livewire.budget.accounts-and-rates-view', [
             'accounts' => $accounts,
-            'rates' => $rates,
+            'archivedAccounts' => $archivedAccounts,
+            'allWorkspaceAccounts' => $allWorkspaceAccounts,
             'recentTransactions' => $recentTransactions,
             'latestBcv' => $latestBcv,
             'latestParalelo' => $latestParalelo,
             'latestBinanceVes' => $latestBinanceVes,
             'latestCop' => $latestCop,
+            'latestCopBinance' => $latestCopBinance,
         ]);
     }
 

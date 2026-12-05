@@ -12,5 +12,6 @@ final readonly class ContributeToGoalDTO
         public string $amount,
         public ?string $notes = null,
         public ?string $occurredAt = null,
+        public ?int $accountId = null,
     ) {}
 }

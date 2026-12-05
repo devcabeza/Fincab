@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Livewire\Budget;
 
 use App\Application\Budget\Actions\CreateBudgetItemAction;
+use App\Application\Budget\Actions\EnsureCurrentBudgetPeriodAction;
+use App\Application\Budget\Actions\GetLiquidityMetricsAction;
 use App\Application\Budget\Actions\UpdateBudgetItemAction;
 use App\Application\Budget\DTOs\CreateBudgetItemDTO;
 use App\Application\Budget\DTOs\UpdateBudgetItemDTO;
@@ -12,6 +14,7 @@ use App\Domain\Budget\Enums\SplitMode;
 use App\Domain\Budget\Exceptions\DiscretionaryExpenseBlockedException;
 use App\Domain\Budget\Exceptions\ProtectedDebtMinimumException;
 use App\Domain\Budget\Services\QuincenaCalculator;
+use App\Livewire\Concerns\ManagesBudgetBuckets;
 use App\Models\Account;
 use App\Models\BudgetBucket;
 use App\Models\BudgetItem;
@@ -20,6 +23,7 @@ use App\Models\CurrencyRate;
 use App\Models\Debt;
 use App\Models\Workspace;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
@@ -30,9 +34,15 @@ use Livewire\Component;
 #[Title('Hoja Presupuestaria | Fincab')]
 class BudgetSheetView extends Component
 {
+    use ManagesBudgetBuckets;
+
     public ?int $selectedWorkspaceId = null;
 
     public ?int $selectedPeriodId = null;
+
+    public string $search = '';
+
+    public string $statusFilter = 'all';
 
     public string $quincenaFilter = 'all';
 
@@ -84,11 +94,14 @@ class BudgetSheetView extends Component
 
     public string $feedbackMessage = '';
 
-    public function mount(?int $workspaceId = null, ?int $periodId = null): void
+    public function mount(EnsureCurrentBudgetPeriodAction $ensurePeriodAction, ?int $workspaceId = null, ?int $periodId = null): void
     {
         $user = Auth::user();
         if ($user) {
-            $workspace = $workspaceId ? Workspace::query()->find($workspaceId) : $user->workspaces()->first();
+            $workspace = $workspaceId
+                ? $user->workspaces()->find($workspaceId)
+                : $user->workspaces()->first();
+
             if (! $workspace) {
                 $workspace = Workspace::query()->create([
                     'owner_id' => $user->id,
@@ -100,38 +113,91 @@ class BudgetSheetView extends Component
 
             $this->selectedWorkspaceId = $workspace->id;
 
-            $period = $periodId
-                ? BudgetPeriod::query()->where('workspace_id', $workspace->id)->find($periodId)
-                : BudgetPeriod::query()->where('workspace_id', $workspace->id)->latest('period_start')->first();
+            $currentPeriod = $ensurePeriodAction->execute($workspace->id);
 
-            if (! $period) {
-                $period = BudgetPeriod::query()->create([
-                    'workspace_id' => $workspace->id,
-                    'period_start' => now()->startOfMonth()->format('Y-m-d'),
-                    'base_currency' => 'USD',
-                ]);
-            }
+            $period = $periodId
+                ? (BudgetPeriod::query()->where('workspace_id', $workspace->id)->find($periodId) ?? $currentPeriod)
+                : $currentPeriod;
 
             $this->selectedPeriodId = $period->id;
         }
     }
 
-    public function toggleStatus(int $itemId): void
+    public function switchPeriod(int $periodId): void
     {
-        /** @var BudgetItem $item */
-        $item = BudgetItem::query()->findOrFail($itemId);
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        $exists = BudgetPeriod::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->where('id', $periodId)
+            ->exists();
+
+        if ($exists) {
+            $this->selectedPeriodId = $periodId;
+            $this->feedbackMessage = '';
+        }
+    }
+
+    public function resetFilters(): void
+    {
+        $this->search = '';
+        $this->statusFilter = 'all';
+        $this->quincenaFilter = 'all';
+        $this->bucketFilter = 'all';
+        $this->typeFilter = 'all';
+        $this->recurringFilter = 'all';
+    }
+
+    public function toggleStatus(int $itemId, UpdateBudgetItemAction $updateAction): void
+    {
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        /** @var BudgetItem|null $item */
+        $item = BudgetItem::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->find($itemId);
+
+        if (! $item) {
+            return;
+        }
+
         $newStatus = $item->status === 'paid' ? 'pending' : 'paid';
 
-        $item->update([
-            'status' => $newStatus,
-        ]);
+        $updateAction->execute(new UpdateBudgetItemDTO(
+            budgetItemId: $item->id,
+            status: $newStatus,
+        ));
+
+        $this->feedbackMessage = $newStatus === 'paid'
+            ? "Partida \"{$item->title}\" marcada como pagada."
+            : "Partida \"{$item->title}\" devuelta a pendiente.";
 
         $this->dispatch('budget-item-updated');
+        $this->dispatch('account-updated');
     }
 
     public function openCreateModal(): void
     {
-        $this->reset(['editingItemId', 'title', 'bucketId', 'incomeCategory', 'debtId', 'accountId', 'isRecurring', 'justification', 'localAmount', 'manualQuote', 'showCurrencyConverter', 'showAdvancedOptions']);
+        $this->resetErrorBag();
+        $this->reset([
+            'editingItemId',
+            'title',
+            'bucketId',
+            'incomeCategory',
+            'debtId',
+            'accountId',
+            'isRecurring',
+            'justification',
+            'localAmount',
+            'manualQuote',
+            'showCurrencyConverter',
+            'showAdvancedOptions',
+        ]);
+        $this->isRecurring = false;
         $this->currency = 'USD';
         $this->rateSource = 'bcv';
         $this->itemType = 'expense';
@@ -150,6 +216,7 @@ class BudgetSheetView extends Component
                 $this->incomeCategory = BudgetItem::INCOME_CATEGORY_SALARY;
             }
             $this->debtId = null;
+            $this->bucketId = null;
         } else {
             $this->incomeCategory = null;
         }
@@ -157,6 +224,12 @@ class BudgetSheetView extends Component
 
     public function updatedCurrency(string $val): void
     {
+        if ($val === 'VES' && ! in_array($this->rateSource, ['bcv', 'paralelo', 'binance', 'manual'], true)) {
+            $this->rateSource = 'bcv';
+        } elseif ($val === 'COP' && ! in_array($this->rateSource, ['official', 'binance', 'manual'], true)) {
+            $this->rateSource = 'official';
+        }
+
         $this->recalculateFromLocalAmount();
     }
 
@@ -185,6 +258,7 @@ class BudgetSheetView extends Component
     {
         if (! $val || ! $this->selectedWorkspaceId) {
             $this->currency = 'USD';
+            $this->localAmount = '';
 
             return;
         }
@@ -211,11 +285,12 @@ class BudgetSheetView extends Component
             if (! empty($this->totalAmount) && is_numeric($this->totalAmount) && (float) $this->totalAmount > 0) {
                 $rate = $this->getActiveExchangeRate();
                 if ($rate && (float) $rate > 0) {
-                    $this->localAmount = bcmul((string) $this->totalAmount, $this->toNumeric($rate), 2);
+                    $this->localAmount = bcmul($this->toNumeric($this->totalAmount), $this->toNumeric($rate), 2);
                 }
             }
         } else {
             $this->currency = 'USD';
+            $this->localAmount = '';
         }
     }
 
@@ -227,13 +302,13 @@ class BudgetSheetView extends Component
         }
 
         if (! empty($this->localAmount) && is_numeric($this->localAmount) && (float) $this->localAmount > 0) {
-            $usdTotal = bcdiv((string) $this->localAmount, $this->toNumeric($rate), 2);
+            $usdTotal = bcdiv($this->toNumeric($this->localAmount), $this->toNumeric($rate), 2);
             $this->totalAmount = $usdTotal;
             if ($this->splitMode === 'equal') {
                 $this->recalculateEqualSplit();
             }
         } elseif (! empty($this->totalAmount) && is_numeric($this->totalAmount) && (float) $this->totalAmount > 0) {
-            $this->localAmount = bcmul((string) $this->totalAmount, $this->toNumeric($rate), 2);
+            $this->localAmount = bcmul($this->toNumeric($this->totalAmount), $this->toNumeric($rate), 2);
         }
     }
 
@@ -267,7 +342,7 @@ class BudgetSheetView extends Component
 
         $rate = $this->getActiveExchangeRate();
         if ($rate && (float) $rate > 0) {
-            $usdTotal = bcdiv((string) $this->localAmount, $rate, 2);
+            $usdTotal = bcdiv($this->toNumeric($this->localAmount), $this->toNumeric($rate), 2);
             $this->totalAmount = $usdTotal;
             $this->recalculateEqualSplit();
         }
@@ -275,9 +350,20 @@ class BudgetSheetView extends Component
 
     public function openEditModal(int $itemId): void
     {
-        /** @var BudgetItem $item */
-        $item = BudgetItem::query()->findOrFail($itemId);
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
 
+        /** @var BudgetItem|null $item */
+        $item = BudgetItem::query()
+            ->where('workspace_id', $this->selectedWorkspaceId)
+            ->find($itemId);
+
+        if (! $item) {
+            return;
+        }
+
+        $this->resetErrorBag();
         $this->editingItemId = $item->id;
         $this->title = $item->title;
         $this->bucketId = $item->budget_bucket_id;
@@ -285,23 +371,31 @@ class BudgetSheetView extends Component
         $this->accountId = $item->account_id;
         $this->itemType = $item->item_type;
         $this->splitMode = $item->split_mode ?? 'equal';
-        $this->amountQ1 = (string) $item->amount_q1;
-        $this->amountQ2 = (string) $item->amount_q2;
-        $this->totalAmount = bcadd((string) $item->amount_q1, (string) $item->amount_q2, 2);
+        $this->amountQ1 = number_format((float) $item->amount_q1, 2, '.', '');
+        $this->amountQ2 = number_format((float) $item->amount_q2, 2, '.', '');
+        $this->totalAmount = bcadd($this->toNumeric($item->amount_q1), $this->toNumeric($item->amount_q2), 2);
         $this->isRecurring = (bool) $item->is_recurring;
         $this->incomeCategory = $item->income_category;
         $this->justification = '';
+        $this->currency = 'USD';
+        $this->rateSource = 'bcv';
+        $this->localAmount = '';
+        $this->manualQuote = '';
         $this->showCurrencyConverter = false;
         $this->showAdvancedOptions = $item->debt_id !== null;
 
         if ($item->account_id) {
-            $account = Account::query()->find($item->account_id);
+            /** @var Account|null $account */
+            $account = Account::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->find($item->account_id);
             if ($account && $account->currency_code !== 'USD') {
                 $this->currency = $account->currency_code;
+                $this->rateSource = $this->currency === 'COP' ? 'official' : 'bcv';
                 $this->showCurrencyConverter = true;
                 $rate = $this->getActiveExchangeRate();
                 if ($rate && (float) $rate > 0) {
-                    $this->localAmount = bcmul((string) $this->totalAmount, $this->toNumeric($rate), 2);
+                    $this->localAmount = bcmul($this->toNumeric($this->totalAmount), $this->toNumeric($rate), 2);
                 }
             }
         }
@@ -314,7 +408,7 @@ class BudgetSheetView extends Component
         if ($this->showCurrencyConverter && $this->currency !== 'USD' && is_numeric($value) && (float) $value > 0) {
             $rate = $this->getActiveExchangeRate();
             if ($rate && (float) $rate > 0) {
-                $this->localAmount = bcmul($value, $this->toNumeric($rate), 2);
+                $this->localAmount = bcmul($this->toNumeric($value), $this->toNumeric($rate), 2);
             }
         }
 
@@ -373,12 +467,18 @@ class BudgetSheetView extends Component
     {
         $total = bcadd($this->toNumeric($this->amountQ1), $this->toNumeric($this->amountQ2), 2);
         $this->totalAmount = number_format((float) $total, 2, '.', '');
+
+        if ($this->showCurrencyConverter && $this->currency !== 'USD' && (float) $total > 0) {
+            $rate = $this->getActiveExchangeRate();
+            if ($rate && (float) $rate > 0) {
+                $this->localAmount = bcmul($this->toNumeric($this->totalAmount), $this->toNumeric($rate), 2);
+            }
+        }
     }
 
     public function saveItem(
         CreateBudgetItemAction $createAction,
         UpdateBudgetItemAction $updateAction,
-        QuincenaCalculator $quincenaCalculator,
     ): void {
         if ($this->splitMode === 'equal' && ! empty($this->totalAmount)) {
             $this->recalculateEqualSplit();
@@ -413,13 +513,18 @@ class BudgetSheetView extends Component
                     budgetItemId: $this->editingItemId,
                     title: $this->title,
                     splitMode: $this->splitMode,
-                    amountQ1: $this->amountQ1,
-                    amountQ2: $this->amountQ2,
+                    amountQ1: $this->toNumeric($this->amountQ1),
+                    amountQ2: $this->toNumeric($this->amountQ2),
                     isRecurring: $this->isRecurring,
                     accountId: $this->accountId,
                     updateAccountId: true,
                     incomeCategory: $this->incomeCategory,
                     updateIncomeCategory: true,
+                    budgetBucketId: $this->bucketId,
+                    updateBudgetBucketId: true,
+                    debtId: $this->debtId,
+                    updateDebtId: true,
+                    itemType: $this->itemType,
                 );
 
                 $updateAction->execute($dto);
@@ -446,6 +551,7 @@ class BudgetSheetView extends Component
                     debtId: $this->debtId,
                     accountId: $this->accountId,
                     isRecurring: $this->isRecurring,
+                    referenceDate: now()->toDateTimeImmutable(),
                     justification: $finalJustification ?: null,
                 );
 
@@ -453,6 +559,7 @@ class BudgetSheetView extends Component
             }
 
             $this->dispatch('budget-item-updated');
+            $this->dispatch('account-updated');
             $this->showItemModal = false;
             $this->feedbackMessage = 'Partida guardada correctamente.';
         } catch (ProtectedDebtMinimumException $e) {
@@ -468,12 +575,60 @@ class BudgetSheetView extends Component
 
     public function deleteItem(int $itemId): void
     {
-        BudgetItem::query()->where('id', $itemId)->delete();
+        if (! $this->selectedWorkspaceId) {
+            return;
+        }
+
+        $deletedTitle = null;
+        $wasReversed = false;
+
+        DB::transaction(function () use ($itemId, &$deletedTitle, &$wasReversed): void {
+            /** @var BudgetItem|null $item */
+            $item = BudgetItem::query()
+                ->where('workspace_id', $this->selectedWorkspaceId)
+                ->find($itemId);
+
+            if (! $item) {
+                return;
+            }
+
+            $deletedTitle = $item->title;
+
+            if ($item->status === 'paid') {
+                $wasReversed = true;
+                // Trigger BudgetItemObserver reversal (restores account and debt balances & deletes linked transactions)
+                $item->update(['status' => 'pending']);
+            }
+
+            // Safety cleanup for any stray financial transactions before deleting item
+            foreach ($item->financialTransactions()->get() as $tx) {
+                $tx->debtPayment()->delete();
+                $tx->delete();
+            }
+
+            $item->delete();
+        });
+
+        if ($deletedTitle !== null) {
+            $this->feedbackMessage = $wasReversed
+                ? "Partida \"{$deletedTitle}\" eliminada y saldo revertido."
+                : "Partida \"{$deletedTitle}\" eliminada.";
+        }
+
         $this->dispatch('budget-item-updated');
+        $this->dispatch('account-updated');
     }
 
-    public function render(): View
+    public function render(GetLiquidityMetricsAction $liquidityAction): View
     {
+        $periods = $this->selectedWorkspaceId
+            ? BudgetPeriod::query()->where('workspace_id', $this->selectedWorkspaceId)->orderByDesc('period_start')->get()
+            : collect();
+
+        $liquidityMetrics = $this->selectedWorkspaceId
+            ? $liquidityAction->execute($this->selectedWorkspaceId, $this->selectedPeriodId)
+            : null;
+
         $buckets = $this->selectedPeriodId
             ? BudgetBucket::query()->where('budget_period_id', $this->selectedPeriodId)->orderBy('priority')->get()
             : collect();
@@ -496,28 +651,75 @@ class BudgetSheetView extends Component
             $query->where('item_type', 'income');
         }
 
+        if (in_array($this->statusFilter, ['pending', 'paid'], true)) {
+            $query->where('status', $this->statusFilter);
+        }
+
         if ($this->bucketFilter !== 'all') {
             $query->whereHas('budgetBucket', fn ($q) => $q->where('key', $this->bucketFilter));
         }
 
-        $items = $query->get();
+        if (trim($this->search) !== '') {
+            $term = '%'.trim($this->search).'%';
+            $query->where('title', 'like', $term);
+        }
+
+        $items = $query->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
+            ->orderByDesc('id')
+            ->get();
 
         if ($this->quincenaFilter === 'q1') {
-            $items = $items->filter(fn (BudgetItem $item) => bccomp((string) $item->amount_q1, '0', 8) > 0);
+            $items = $items->filter(fn (BudgetItem $item): bool => bccomp($this->toNumeric($item->amount_q1), '0', 8) > 0);
         } elseif ($this->quincenaFilter === 'q2') {
-            $items = $items->filter(fn (BudgetItem $item) => bccomp((string) $item->amount_q2, '0', 8) > 0);
+            $items = $items->filter(fn (BudgetItem $item): bool => bccomp($this->toNumeric($item->amount_q2), '0', 8) > 0);
         }
 
         if ($this->recurringFilter === 'recurring') {
-            $items = $items->filter(fn (BudgetItem $item) => (bool) $item->is_recurring);
+            $items = $items->filter(fn (BudgetItem $item): bool => (bool) $item->is_recurring);
+        }
+
+        $summaryIncome = '0.00000000';
+        $summaryExpense = '0.00000000';
+        $summaryPending = '0.00000000';
+        $summaryPaid = '0.00000000';
+
+        foreach ($items as $item) {
+            $val = match ($this->quincenaFilter) {
+                'q1' => $this->toNumeric($item->amount_q1),
+                'q2' => $this->toNumeric($item->amount_q2),
+                default => bcadd($this->toNumeric($item->amount_q1), $this->toNumeric($item->amount_q2), 8),
+            };
+
+            if ($item->item_type === 'income') {
+                $summaryIncome = bcadd($summaryIncome, $val, 8);
+            } else {
+                $summaryExpense = bcadd($summaryExpense, $val, 8);
+                if ($item->status === 'paid') {
+                    $summaryPaid = bcadd($summaryPaid, $val, 8);
+                } else {
+                    $summaryPending = bcadd($summaryPending, $val, 8);
+                }
+            }
+        }
+
+        $totalLiquidCash = '0.00000000';
+        foreach ($accounts as $acc) {
+            $totalLiquidCash = bcadd($totalLiquidCash, $this->toNumeric($acc->getBalanceInUsd()), 8);
         }
 
         return view('livewire.budget.budget-sheet-view', [
+            'periods' => $periods,
             'items' => $items,
             'buckets' => $buckets,
             'debts' => $debts,
             'accounts' => $accounts,
+            'liquidityMetrics' => $liquidityMetrics,
+            'totalLiquidCash' => $totalLiquidCash,
             'typeFilter' => $this->typeFilter,
+            'summaryIncome' => $summaryIncome,
+            'summaryExpense' => $summaryExpense,
+            'summaryPending' => $summaryPending,
+            'summaryPaid' => $summaryPaid,
             'bcvQuote' => CurrencyRate::getQuote('VES', 'USD', 'bcv'),
             'paraleloQuote' => CurrencyRate::getQuote('VES', 'USD', 'paralelo'),
             'binanceVesQuote' => CurrencyRate::getQuote('VES', 'USD', 'binance'),

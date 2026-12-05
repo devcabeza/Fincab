@@ -1,204 +1,301 @@
 <div class="min-h-screen-safe flex flex-col w-full max-w-full">
-    {{-- Header --}}
-    <header class="border-b border-zinc-800/80 bg-zinc-900/80 backdrop-blur-xl sticky top-0 z-30 pt-safe">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <img src="{{ asset('favicon.svg') }}" alt="Fincab" class="w-8 h-8 select-none">
-                <span class="font-bold text-lg tracking-tight text-white select-none">Cuentas y Métodos de Pago</span>
-            </div>
+    <x-app-header title="Cuentas y Tasas" active="accounts">
+        <x-slot:actions>
+            <x-button wire:click="openTransferModal" variant="neutral" size="sm" class="bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700 min-h-[44px] px-3">
+                <span>Transferir</span>
+            </x-button>
 
-            <div class="flex items-center gap-2">
-                <x-button wire:click="openCreateAccountModal" variant="primary" class="min-h-[40px]">
-                    <span>+ Nueva Cuenta</span>
-                </x-button>
-                <x-button wire:click="openTransferModal" variant="neutral" class="bg-zinc-800 text-white min-h-[40px]">
-                    <span>Transferir entre Cuentas</span>
-                </x-button>
-            </div>
-        </div>
-
-        {{-- Desktop Navigation Tabs & Live Rates Ticker --}}
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center md:justify-between border-t border-zinc-800/60 text-sm gap-2 py-1 md:py-0">
-            <div class="flex gap-4 overflow-x-auto no-scrollbar">
-                <a href="{{ route('dashboard') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Panel General</a>
-                <a href="{{ route('budget.sheet') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Hoja Presupuestaria</a>
-                <a href="{{ route('budget.debts') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Centro de Deudas</a>
-                <a href="{{ route('budget.accounts') }}" class="py-2.5 font-semibold text-indigo-400 border-b-2 border-indigo-500 whitespace-nowrap">Cuentas y Tasas</a>
-                <a href="{{ route('goals.index') }}" class="py-2.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap">Metas y Objetivos</a>
-            </div>
-
-            <div class="pb-2 md:pb-0">
-                <x-exchange-rates-banner />
-            </div>
-        </div>
-    </header>
+            <x-button wire:click="openCreateAccountModal" variant="primary" size="sm" class="min-h-[44px] px-3 sm:px-4">
+                <span>+ Nueva Cuenta</span>
+            </x-button>
+        </x-slot:actions>
+    </x-app-header>
 
     {{-- Main Container --}}
     <div class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 space-y-6">
         @if ($feedbackMessage)
-            <x-alert variant="success">
-                <span>{{ $feedbackMessage }}</span>
-            </x-alert>
+            <div wire:key="accounts-feedback-{{ md5($feedbackMessage) }}">
+                <x-alert variant="success" dismissible>
+                    <span>{{ $feedbackMessage }}</span>
+                </x-alert>
+            </div>
         @endif
 
         {{-- Global Liquidity & Capital Banner --}}
         <livewire:budget.global-liquidity-banner :workspace-id="$selectedWorkspaceId" wire:key="accounts-global-liquidity-banner" />
 
-        {{-- Accounts Section --}}
-        <div class="space-y-4">
-            <div class="flex items-center justify-between">
+        {{-- Exchange Rates Panel (Exposed & Actionable) --}}
+        <section aria-labelledby="rates-heading" class="rounded-2xl bg-zinc-900/75 border border-zinc-800 p-4 sm:p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                    <h3 class="text-lg font-bold text-white">Métodos de Pago y Cuentas</h3>
-                    <p class="text-xs text-zinc-400">Bancos, billeteras digitales y efectivo registrados en este workspace.</p>
+                    <h1 id="rates-heading" class="text-lg font-bold text-white">Tasas de Cambio Vigentes</h1>
+                    <p class="text-xs text-zinc-400">Cotizaciones usadas para convertir tus cuentas VES y COP a USD (1 USD = X).</p>
                 </div>
-                <x-button wire:click="openCreateAccountModal" variant="primary" size="sm" class="sm:hidden">
-                    <span>+ Nueva Cuenta</span>
+
+                <x-button wire:click="syncLiveRates" wire:loading.attr="disabled" variant="neutral" size="sm" class="bg-zinc-800 hover:bg-zinc-700 text-white border border-zinc-700 min-h-[44px] self-start sm:self-auto">
+                    <span>Sincronizar Tasas</span>
                 </x-button>
+            </div>
+
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-px bg-zinc-800/90 rounded-xl overflow-hidden border border-zinc-800">
+                <div class="bg-zinc-950/80 p-3.5 space-y-1">
+                    <div class="text-xs text-zinc-400">BCV Oficial (VES)</div>
+                    <div class="text-lg font-bold font-mono tabular-nums text-white">
+                        {{ $latestBcv ? number_format((float) $latestBcv, 2) . ' Bs' : 'N/D' }}
+                    </div>
+                </div>
+                <div class="bg-zinc-950/80 p-3.5 space-y-1">
+                    <div class="text-xs text-zinc-400">Paralelo (VES)</div>
+                    <div class="text-lg font-bold font-mono tabular-nums text-amber-300">
+                        {{ $latestParalelo ? number_format((float) $latestParalelo, 2) . ' Bs' : 'N/D' }}
+                    </div>
+                </div>
+                <div class="bg-zinc-950/80 p-3.5 space-y-1">
+                    <div class="text-xs text-zinc-400">Binance P2P (VES)</div>
+                    <div class="text-lg font-bold font-mono tabular-nums text-yellow-300">
+                        {{ $latestBinanceVes ? number_format((float) $latestBinanceVes, 2) . ' Bs' : 'N/D' }}
+                    </div>
+                </div>
+                <div class="bg-zinc-950/80 p-3.5 space-y-1">
+                    <div class="text-xs text-zinc-400">TRM / P2P (COP)</div>
+                    <div class="text-lg font-bold font-mono tabular-nums text-emerald-400">
+                        {{ $latestCop ? number_format((float) $latestCop, 0) . ' COP' : 'N/D' }}
+                    </div>
+                </div>
+            </div>
+
+            {{-- Manual Rate Quick Override --}}
+            <form wire:submit="saveManualRate" class="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-1 items-end">
+                <div>
+                    <label for="manualRateCurrency" class="block text-xs font-medium text-zinc-400 mb-1">Moneda</label>
+                    <select id="manualRateCurrency" wire:model.live="manualRateCurrency" class="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl px-3 py-2 text-xs min-h-[44px] outline-none focus:border-indigo-500">
+                        <option value="VES">VES (Bolívares)</option>
+                        <option value="COP">COP (Pesos)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="manualRateSource" class="block text-xs font-medium text-zinc-400 mb-1">Fuente</label>
+                    <select id="manualRateSource" wire:model="manualRateSource" class="w-full bg-zinc-950 border border-zinc-800 text-white rounded-xl px-3 py-2 text-xs min-h-[44px] outline-none focus:border-indigo-500">
+                        @if ($manualRateCurrency === 'VES')
+                            <option value="bcv">BCV Oficial</option>
+                            <option value="paralelo">Paralelo</option>
+                            <option value="binance">Binance P2P</option>
+                        @else
+                            <option value="official">TRM Oficial</option>
+                            <option value="binance">Binance P2P</option>
+                        @endif
+                    </select>
+                </div>
+
+                <div>
+                    <label for="manualRateQuote" class="block text-xs font-medium text-zinc-400 mb-1">Cotización (1 USD = ?)</label>
+                    <x-input id="manualRateQuote" name="manualRateQuote" wire:model="manualRateQuote" type="number" step="0.01" placeholder="Ej: 110.00" class="font-mono tabular-nums text-sm" />
+                </div>
+
+                <x-button type="submit" variant="primary" size="sm" class="min-h-[44px] w-full">
+                    Fijar tasa manual
+                </x-button>
+            </form>
+        </section>
+
+        {{-- Accounts Section --}}
+        <section aria-labelledby="accounts-list-heading" class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 id="accounts-list-heading" class="text-lg font-bold text-white">Cuentas y Billeteras</h2>
+                    <p class="text-xs text-zinc-400">Edita saldos o archiva cuentas con historial sin perder auditoría.</p>
+                </div>
+
+                @if ($archivedAccounts->isNotEmpty() || $showArchived)
+                    <button
+                        type="button"
+                        wire:click="$toggle('showArchived')"
+                        class="px-3 py-2 rounded-xl text-xs font-semibold border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 min-h-[44px] self-start sm:self-auto cursor-pointer transition-colors"
+                    >
+                        {{ $showArchived ? 'Ocultar archivadas' : 'Ver archivadas (' . $archivedAccounts->count() . ')' }}
+                    </button>
+                @endif
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 @forelse ($accounts as $account)
-                    <x-card>
-                        <div class="flex justify-between items-start">
-                            <div>
-                                <div class="font-bold text-white text-base">{{ $account->name }}</div>
-                                <div class="text-xs text-zinc-400">Moneda: {{ $account->currency_code }}</div>
+                    @php
+                        $approxUsd = $account->currency_code !== 'USD' ? (float) $account->getBalanceInUsd() : null;
+                        $balFloat = (float) $account->opening_balance;
+                    @endphp
+                    <article wire:key="account-card-{{ $account->id }}" class="rounded-2xl bg-zinc-900/75 border border-zinc-800 p-5 flex flex-col justify-between gap-4">
+                        <div class="flex justify-between items-start gap-3">
+                            <div class="min-w-0">
+                                <h3 class="font-bold text-white text-base truncate">{{ $account->name }}</h3>
+                                <div class="mt-1">
+                                    <x-badge variant="neutral" size="xs" class="bg-zinc-800 text-zinc-300">{{ $account->currency_code }}</x-badge>
+                                </div>
                             </div>
-                            <div class="flex items-center gap-1.5">
-                                <x-badge variant="neutral" size="sm" class="bg-zinc-800 text-zinc-300">
-                                    {{ $account->currency_code }}
-                                </x-badge>
+
+                            <div class="flex items-center gap-1 shrink-0">
                                 <button
+                                    type="button"
                                     wire:click="openEditAccountModal({{ $account->id }})"
-                                    class="p-1 text-zinc-400 hover:text-white transition-colors"
+                                    class="p-2 text-zinc-400 hover:text-white hover:bg-zinc-800 rounded-xl transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
                                     title="Editar Cuenta"
+                                    aria-label="Editar {{ $account->name }}"
                                 >
                                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                                         <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487zm0 0L19.5 7.125" />
                                     </svg>
                                 </button>
                                 <button
+                                    type="button"
                                     wire:click="deleteAccount({{ $account->id }})"
-                                    wire:confirm="¿Seguro que deseas eliminar esta cuenta?"
-                                    class="p-1 text-zinc-400 hover:text-rose-400 transition-colors"
-                                    title="Eliminar Cuenta"
+                                    wire:confirm="Si esta cuenta tiene movimientos históricos se archivará para conservar tu auditoría; si está vacía se eliminará. ¿Continuar?"
+                                    class="p-2 text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-xl transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
+                                    title="Archivar o eliminar cuenta"
+                                    aria-label="Archivar o eliminar {{ $account->name }}"
                                 >
                                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="m20.25 7.5-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5m8.25 3v6.75m0 0-3-3m3 3 3-3M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125Z" />
                                     </svg>
                                 </button>
                             </div>
                         </div>
 
-                        <div class="mt-4 flex justify-between items-baseline">
-                            <span class="text-xs text-zinc-400">Saldo vivo:</span>
+                        <div class="flex justify-between items-baseline pt-2 border-t border-zinc-800/80">
+                            <span class="text-xs text-zinc-400">Saldo vivo</span>
                             <div class="text-right">
-                                <span class="text-xl font-extrabold text-emerald-400 font-mono">
+                                <div class="text-xl font-extrabold font-mono tabular-nums {{ $balFloat < 0 ? 'text-rose-400' : 'text-emerald-400' }}">
                                     @if ($account->currency_code === 'USD')
-                                        ${{ number_format((float) $account->opening_balance, 2) }}
+                                        ${{ number_format($balFloat, 2) }}
                                     @else
-                                        {{ number_format((float) $account->opening_balance, 2) }} <span class="text-xs font-semibold text-zinc-400 font-sans">{{ $account->currency_code }}</span>
+                                        {{ number_format($balFloat, 2) }} <span class="text-xs font-semibold text-zinc-400 font-sans">{{ $account->currency_code }}</span>
                                     @endif
-                                </span>
-                                @if ($account->currency_code !== 'USD')
-                                    @php
-                                        $approxUsd = (float) $account->getBalanceInUsd();
-                                    @endphp
-                                    @if ($approxUsd > 0)
-                                        <div class="text-[11px] text-zinc-400 font-mono">
-                                            ≈ ${{ number_format($approxUsd, 2) }} USD
-                                        </div>
-                                    @endif
+                                </div>
+                                @if ($approxUsd !== null)
+                                    <div class="text-[11px] text-zinc-400 font-mono tabular-nums">
+                                        ≈ ${{ number_format($approxUsd, 2) }} USD
+                                    </div>
                                 @endif
                             </div>
                         </div>
-                    </x-card>
+                    </article>
                 @empty
-                    <div class="col-span-full text-center py-10 text-zinc-500 text-sm bg-zinc-900/40 rounded-2xl border border-zinc-800">
-                        <p class="mb-3">No hay cuentas registradas en este momento.</p>
-                        <x-button wire:click="openCreateAccountModal" variant="primary" size="sm">
-                            <span>+ Crear tu primera cuenta</span>
+                    <div class="col-span-full text-center py-10 text-zinc-400 text-sm bg-zinc-900/50 rounded-2xl border border-zinc-800 space-y-3">
+                        <p>No hay cuentas activas registradas en este momento.</p>
+                        <x-button wire:click="openCreateAccountModal" variant="primary" size="sm" class="min-h-[44px]">
+                            + Crear tu primera cuenta
                         </x-button>
                     </div>
                 @endforelse
             </div>
-        </div>
 
-        {{-- Recent Transfers Ledger --}}
-        <div class="space-y-3">
+            @if ($showArchived && $archivedAccounts->isNotEmpty())
+                <div class="rounded-2xl bg-zinc-900/50 border border-zinc-800 divide-y divide-zinc-800/80">
+                    @foreach ($archivedAccounts as $archAcc)
+                        <div wire:key="archived-account-{{ $archAcc->id }}" class="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3">
+                            <div>
+                                <div class="font-semibold text-sm text-zinc-200">{{ $archAcc->name }} ({{ $archAcc->currency_code }})</div>
+                                <div class="text-xs text-zinc-400 font-mono tabular-nums">
+                                    Saldo archivado: {{ number_format((float) $archAcc->opening_balance, 2) }} {{ $archAcc->currency_code }}
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                wire:click="restoreAccount({{ $archAcc->id }})"
+                                class="px-3 py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-indigo-600 text-zinc-200 hover:text-white border border-zinc-700 min-h-[44px] cursor-pointer transition-colors"
+                            >
+                                Reactivar
+                            </button>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+        </section>
+
+        {{-- Recent Transfers & Transactions Ledger --}}
+        <section aria-labelledby="ledger-heading" class="space-y-3">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                    <h3 class="text-lg font-bold text-white">Registro de Movimientos y Transferencias</h3>
+                    <h2 id="ledger-heading" class="text-lg font-bold text-white">Movimientos y Transferencias</h2>
                     <p class="text-xs text-zinc-400">Historial auditable de egresos, ingresos y transferencias por cuenta.</p>
                 </div>
 
                 <div class="flex items-center gap-2">
-                    <label class="text-xs text-zinc-400 whitespace-nowrap">Filtrar por cuenta:</label>
-                    <select wire:model.live="filterAccountId" class="bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-1.5 text-xs outline-none focus:border-indigo-500 cursor-pointer min-h-[38px]">
+                    <label for="filterAccountId" class="text-xs text-zinc-400 whitespace-nowrap">Cuenta:</label>
+                    <select id="filterAccountId" wire:model.live="filterAccountId" class="bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-xs outline-none focus:border-indigo-500 cursor-pointer min-h-[44px]">
                         <option value="">Todas las cuentas</option>
-                        @foreach ($accounts as $acc)
-                            <option value="{{ $acc->id }}">{{ $acc->name }} ({{ $acc->currency_code }})</option>
+                        @foreach ($allWorkspaceAccounts as $acc)
+                            <option value="{{ $acc->id }}">{{ $acc->name }} ({{ $acc->currency_code }}){{ $acc->is_active ? '' : ' · Archivada' }}</option>
                         @endforeach
                     </select>
                 </div>
             </div>
 
-            <div class="overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900/40">
+            {{-- Mobile Cards (md:hidden) --}}
+            <div class="md:hidden space-y-2.5">
+                @forelse ($recentTransactions as $tx)
+                    @php
+                        $curr = $tx->currency_code ?: 'USD';
+                        $formattedAmount = number_format((float) $tx->amount_original, 2);
+                    @endphp
+                    <div wire:key="tx-card-{{ $tx->id }}" class="rounded-2xl bg-zinc-900/70 border border-zinc-800 p-3.5 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="text-sm font-semibold text-white truncate">{{ $tx->budgetItem?->title ?? $tx->notes ?? 'Movimiento' }}</div>
+                            <div class="text-xs text-zinc-400">
+                                {{ $tx->account?->name ?? 'N/A' }}
+                                @if ($tx->counterAccount)
+                                    → {{ $tx->counterAccount->name }}
+                                @endif
+                                · {{ $tx->occurred_at?->format('d/m H:i') }}
+                            </div>
+                        </div>
+                        <div class="text-right shrink-0 font-mono text-sm font-bold tabular-nums {{ $tx->transaction_type === 'income' ? 'text-emerald-400' : ($tx->transaction_type === 'transfer' ? 'text-indigo-300' : 'text-white') }}">
+                            {{ $tx->transaction_type === 'income' ? '+' : ($tx->transaction_type === 'transfer' ? '' : '-') }}{{ $curr === 'USD' ? '$' . $formattedAmount : $formattedAmount . ' ' . $curr }}
+                        </div>
+                    </div>
+                @empty
+                    <div class="text-center py-8 text-zinc-400 text-xs bg-zinc-900/50 rounded-2xl border border-zinc-800">
+                        No hay movimientos registrados para este criterio.
+                    </div>
+                @endforelse
+            </div>
+
+            {{-- Desktop Table (hidden md:block) --}}
+            <div class="hidden md:block overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900/60">
                 <table class="w-full text-left text-sm text-zinc-300">
-                    <thead class="bg-zinc-900/90 text-xs text-zinc-400 uppercase tracking-wider border-b border-zinc-800">
+                    <thead class="bg-zinc-900/90 text-xs text-zinc-400 border-b border-zinc-800">
                         <tr>
-                            <th class="px-4 py-3">Fecha</th>
-                            <th class="px-4 py-3">Tipo</th>
-                            <th class="px-4 py-3">Cuenta</th>
-                            <th class="px-4 py-3">Concepto / Partida</th>
-                            <th class="px-4 py-3 text-right">Monto</th>
+                            <th class="px-4 py-3 font-semibold">Fecha</th>
+                            <th class="px-4 py-3 font-semibold">Tipo</th>
+                            <th class="px-4 py-3 font-semibold">Cuenta</th>
+                            <th class="px-4 py-3 font-semibold">Concepto / Partida</th>
+                            <th class="px-4 py-3 text-right font-semibold">Monto</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-zinc-800/60 font-mono text-xs">
                         @forelse ($recentTransactions as $tx)
-                            <tr class="hover:bg-zinc-800/30">
-                                <td class="px-4 py-2.5 font-sans text-zinc-400">{{ $tx->occurred_at->format('d/m/Y H:i') }}</td>
-                                <td class="px-4 py-2.5 font-sans font-semibold">
+                            <tr wire:key="tx-row-{{ $tx->id }}" class="hover:bg-zinc-800/35">
+                                <td class="px-4 py-3 font-sans text-zinc-400 whitespace-nowrap">{{ $tx->occurred_at?->format('d/m/Y H:i') }}</td>
+                                <td class="px-4 py-3 font-sans font-semibold">
                                     @if ($tx->transaction_type === 'income')
-                                        <span class="inline-flex items-center gap-1 text-emerald-400">
-                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m0 0l6.75-6.75M12 19.5l-6.75-6.75" />
-                                            </svg>
-                                            Ingreso
-                                        </span>
+                                        <span class="text-emerald-400">Ingreso</span>
                                     @elseif ($tx->transaction_type === 'transfer')
-                                        <span class="inline-flex items-center gap-1 text-indigo-400">
-                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
-                                            </svg>
-                                            Transferencia
-                                        </span>
+                                        <span class="text-indigo-300">Transferencia</span>
                                     @elseif ($tx->transaction_type === 'debt_payment')
-                                        <span class="inline-flex items-center gap-1 text-amber-400">
-                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                            </svg>
-                                            Abono Deuda
-                                        </span>
+                                        <span class="text-amber-300">Abono Deuda</span>
                                     @else
-                                        <span class="inline-flex items-center gap-1 text-zinc-300">
-                                            <svg class="w-3.5 h-3.5 text-rose-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 19.5v-15m0 0l-6.75 6.75M12 4.5l6.75 6.75" />
-                                            </svg>
-                                            Gasto
-                                        </span>
+                                        <span class="text-zinc-200">Gasto</span>
                                     @endif
                                 </td>
-                                <td class="px-4 py-2.5 font-sans text-zinc-300">
+                                <td class="px-4 py-3 font-sans text-zinc-300">
                                     {{ $tx->account?->name ?? 'N/A' }}
                                     @if ($tx->counterAccount)
                                         <span class="text-zinc-500">→</span> {{ $tx->counterAccount->name }}
                                     @endif
                                 </td>
-                                <td class="px-4 py-2.5 font-sans text-zinc-300">
+                                <td class="px-4 py-3 font-sans text-zinc-300">
                                     {{ $tx->budgetItem?->title ?? $tx->notes ?? '—' }}
                                 </td>
-                                <td class="px-4 py-2.5 text-right font-bold tabular-nums">
+                                <td class="px-4 py-3 text-right font-bold tabular-nums whitespace-nowrap">
                                     @php
                                         $curr = $tx->currency_code ?: 'USD';
                                         $formattedAmount = number_format((float) $tx->amount_original, 2);
@@ -214,7 +311,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="5" class="text-center py-8 text-zinc-500 font-sans">
+                                <td colspan="5" class="text-center py-8 text-zinc-400 font-sans">
                                     No hay transferencias o transacciones registradas para este criterio.
                                 </td>
                             </tr>
@@ -222,47 +319,54 @@
                     </tbody>
                 </table>
             </div>
-        </div>
+        </section>
     </div>
 
     {{-- Create Account Modal --}}
     @if ($showCreateAccountModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-6 space-y-4">
-                <h3 class="text-lg font-bold text-white">Agregar Nueva Cuenta</h3>
+        <div
+            wire:keydown.escape="$set('showCreateAccountModal', false)"
+            class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
+        >
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl my-auto">
+                <div class="flex items-center justify-between pb-2 border-b border-zinc-800">
+                    <h3 class="text-lg font-bold text-white">Agregar Nueva Cuenta</h3>
+                    <button type="button" wire:click="$set('showCreateAccountModal', false)" class="text-zinc-400 hover:text-white p-1.5 rounded-lg min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer" aria-label="Cerrar modal">
+                        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+                </div>
 
                 <form wire:submit="createAccount" class="space-y-3">
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Nombre de la Cuenta</label>
-                        <x-input wire:model="newAccountName" placeholder="Ej: Banesco USD o Billetera Digital" />
-                        @error('newAccountName') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                        <label for="newAccountName" class="block text-xs font-semibold text-zinc-300 mb-1">Nombre de la Cuenta</label>
+                        <x-input id="newAccountName" name="newAccountName" wire:model="newAccountName" placeholder="Ej: Banesco USD o Billetera Digital" />
                     </div>
 
                     <div class="grid grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Moneda</label>
-                            <select wire:model.live="newAccountCurrency" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
+                            <label for="newAccountCurrency" class="block text-xs font-semibold text-zinc-300 mb-1">Moneda</label>
+                            <select id="newAccountCurrency" wire:model.live="newAccountCurrency" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
                                 <option value="USD">USD — Dólar ($)</option>
                                 <option value="VES">VES — Bolívar (Bs)</option>
-                                <option value="COP">COP — Peso Colombiano ($)</option>
+                                <option value="COP">COP — Peso ($)</option>
                             </select>
-                            @error('newAccountCurrency') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-zinc-300 mb-1">
-                                Saldo Inicial <span class="text-indigo-400 font-normal font-mono">({{ strtoupper($newAccountCurrency ?: 'USD') }})</span>
+                            <label for="newAccountBalance" class="block text-xs font-semibold text-zinc-300 mb-1">
+                                Saldo Inicial ({{ strtoupper($newAccountCurrency ?: 'USD') }})
                             </label>
-                            <x-input wire:model="newAccountBalance" type="number" step="0.01" />
-                            @error('newAccountBalance') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                            <x-input id="newAccountBalance" name="newAccountBalance" wire:model="newAccountBalance" type="number" step="0.01" class="font-mono tabular-nums" />
                         </div>
                     </div>
 
-                    <div class="flex justify-end gap-2 pt-3">
-                        <x-button wire:click="$set('showCreateAccountModal', false)" type="button" variant="neutral">
+                    <div class="flex justify-end gap-2 pt-3 border-t border-zinc-800/80">
+                        <x-button wire:click="$set('showCreateAccountModal', false)" type="button" variant="neutral" class="min-h-[44px]">
                             Cancelar
                         </x-button>
-                        <x-button type="submit" variant="primary">
+                        <x-button type="submit" variant="primary" class="min-h-[44px]">
                             Crear Cuenta
                         </x-button>
                     </div>
@@ -273,11 +377,14 @@
 
     {{-- Transfer Modal --}}
     @if ($showTransferModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div
+            wire:keydown.escape="$set('showTransferModal', false)"
+            class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
+        >
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl my-auto">
                 <div class="flex items-center justify-between pb-2 border-b border-zinc-800">
                     <h3 class="text-lg font-bold text-white">Transferencia entre Cuentas</h3>
-                    <button wire:click="$set('showTransferModal', false)" class="text-zinc-400 hover:text-white p-1" aria-label="Cerrar modal">
+                    <button type="button" wire:click="$set('showTransferModal', false)" class="text-zinc-400 hover:text-white p-1.5 rounded-lg min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer" aria-label="Cerrar modal">
                         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                         </svg>
@@ -286,22 +393,22 @@
 
                 <form wire:submit="executeTransfer" class="space-y-3.5">
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Cuenta de Origen</label>
-                        <select wire:model.live="fromAccountId" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
+                        <label for="fromAccountId" class="block text-xs font-semibold text-zinc-300 mb-1">Cuenta de Origen</label>
+                        <select id="fromAccountId" wire:model.live="fromAccountId" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
                             <option value="">Seleccione cuenta de origen...</option>
                             @foreach ($accounts as $acc)
-                                <option value="{{ $acc->id }}">{{ $acc->name }} (Saldo: {{ $acc->currency_code === 'USD' ? '$' . number_format((float) $acc->opening_balance, 2) : number_format((float) $acc->opening_balance, 2) . ' ' . $acc->currency_code }})</option>
+                                <option value="{{ $acc->id }}">{{ $acc->name }} ({{ $acc->currency_code === 'USD' ? '$' . number_format((float) $acc->opening_balance, 2) : number_format((float) $acc->opening_balance, 2) . ' ' . $acc->currency_code }})</option>
                             @endforeach
                         </select>
                         @error('fromAccountId') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
                     </div>
 
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Cuenta de Destino</label>
-                        <select wire:model.live="toAccountId" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
+                        <label for="toAccountId" class="block text-xs font-semibold text-zinc-300 mb-1">Cuenta de Destino</label>
+                        <select id="toAccountId" wire:model.live="toAccountId" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
                             <option value="">Seleccione cuenta de destino...</option>
                             @foreach ($accounts as $acc)
-                                <option value="{{ $acc->id }}">{{ $acc->name }} (Saldo: {{ $acc->currency_code === 'USD' ? '$' . number_format((float) $acc->opening_balance, 2) : number_format((float) $acc->opening_balance, 2) . ' ' . $acc->currency_code }})</option>
+                                <option value="{{ $acc->id }}">{{ $acc->name }} ({{ $acc->currency_code === 'USD' ? '$' . number_format((float) $acc->opening_balance, 2) : number_format((float) $acc->opening_balance, 2) . ' ' . $acc->currency_code }})</option>
                             @endforeach
                         </select>
                         @error('toAccountId') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
@@ -314,69 +421,61 @@
                     @endphp
 
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">
-                            Monto a Transferir
-                            @if ($fromAcc)
-                                <span class="text-indigo-400 font-normal font-mono">({{ $fromAcc->currency_code }})</span>
-                            @endif
+                        <label for="transferAmount" class="block text-xs font-semibold text-zinc-300 mb-1">
+                            Monto a Transferir {{ $fromAcc ? "({$fromAcc->currency_code})" : '' }}
                         </label>
-                        <x-input wire:model.live="transferAmount" type="number" step="0.01" placeholder="0.00" />
-                        @error('transferAmount') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                        <x-input id="transferAmount" name="transferAmount" wire:model.live="transferAmount" type="number" step="0.01" placeholder="0.00" class="font-mono tabular-nums" />
                     </div>
 
-                    {{-- Rate Selector when cross-currency --}}
                     @if ($conversion['isCrossCurrency'] && $fromAcc && $toAcc)
                         <div class="space-y-2.5 p-3 bg-zinc-950/70 border border-zinc-800 rounded-xl">
                             <div>
-                                <label class="block text-xs font-semibold text-zinc-300 mb-1">
-                                    Tasa de Cambio a Aplicar
-                                </label>
-                                <select wire:model.live="transferRateSource" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-500 min-h-[40px]">
-                                    @if ((in_array($conversion['fromCurrency'], ['USD', 'VES'], true) && in_array($conversion['toCurrency'], ['USD', 'VES'], true)))
-                                        <option value="bcv">Tasa BCV (Oficial) — {{ $latestBcv ? number_format((float)$latestBcv, 2) . ' Bs/$' : 'Cargando...' }}</option>
-                                        <option value="paralelo">Tasa Paralelo — {{ $latestParalelo ? number_format((float)$latestParalelo, 2) . ' Bs/$' : 'Cargando...' }}</option>
-                                        <option value="binance">Tasa Binance P2P — {{ $latestBinanceVes ? number_format((float)$latestBinanceVes, 2) . ' Bs/$' : 'Cargando...' }}</option>
-                                        <option value="custom">✏️ Tasa Personalizada (Manual)</option>
-                                    @elseif ((in_array($conversion['fromCurrency'], ['USD', 'COP'], true) && in_array($conversion['toCurrency'], ['USD', 'COP'], true)))
-                                        <option value="official">Tasa Oficial (TRM) — {{ $latestCop ? number_format((float)$latestCop, 2) . ' COP/$' : 'Cargando...' }}</option>
-                                        <option value="binance">Tasa Binance P2P — {{ \App\Models\CurrencyRate::getQuote('COP', 'USD', 'binance') ? number_format((float)\App\Models\CurrencyRate::getQuote('COP', 'USD', 'binance'), 2) . ' COP/$' : 'Cargando...' }}</option>
-                                        <option value="custom">✏️ Tasa Personalizada (Manual)</option>
+                                <label for="transferRateSource" class="block text-xs font-semibold text-zinc-300 mb-1">Tasa de Cambio</label>
+                                <select id="transferRateSource" wire:model.live="transferRateSource" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-500 min-h-[44px]">
+                                    @if (in_array($conversion['fromCurrency'], ['USD', 'VES'], true) && in_array($conversion['toCurrency'], ['USD', 'VES'], true))
+                                        <option value="bcv">BCV Oficial — {{ $latestBcv ? number_format((float) $latestBcv, 2) . ' Bs/$' : 'N/D' }}</option>
+                                        <option value="paralelo">Paralelo — {{ $latestParalelo ? number_format((float) $latestParalelo, 2) . ' Bs/$' : 'N/D' }}</option>
+                                        <option value="binance">Binance P2P — {{ $latestBinanceVes ? number_format((float) $latestBinanceVes, 2) . ' Bs/$' : 'N/D' }}</option>
+                                        <option value="custom">Tasa Personalizada (Manual)</option>
+                                    @elseif (in_array($conversion['fromCurrency'], ['USD', 'COP'], true) && in_array($conversion['toCurrency'], ['USD', 'COP'], true))
+                                        <option value="official">TRM Oficial — {{ $latestCop ? number_format((float) $latestCop, 2) . ' COP/$' : 'N/D' }}</option>
+                                        <option value="binance">Binance P2P — {{ $latestCopBinance ? number_format((float) $latestCopBinance, 2) . ' COP/$' : 'N/D' }}</option>
+                                        <option value="custom">Tasa Personalizada (Manual)</option>
                                     @else
-                                        <option value="auto">Tasa Automática Cruzada</option>
-                                        <option value="custom">✏️ Tasa Personalizada (Manual)</option>
+                                        <option value="auto">Tasa Cruzada Automática</option>
+                                        <option value="custom">Tasa Personalizada (Manual)</option>
                                     @endif
                                 </select>
                             </div>
 
                             @if ($transferRateSource === 'custom')
                                 <div>
-                                    <label class="block text-xs font-semibold text-zinc-300 mb-1">
-                                        Ingresa Tasa de Cambio Manual
+                                    <label for="customExchangeRate" class="block text-xs font-semibold text-zinc-300 mb-1">
                                         @if (in_array($conversion['fromCurrency'], ['USD', 'VES'], true) && in_array($conversion['toCurrency'], ['USD', 'VES'], true))
-                                            <span class="text-zinc-400 font-normal">(Bs por 1 USD)</span>
+                                            Tasa Manual (Bs por 1 USD)
                                         @elseif (in_array($conversion['fromCurrency'], ['USD', 'COP'], true) && in_array($conversion['toCurrency'], ['USD', 'COP'], true))
-                                            <span class="text-zinc-400 font-normal">(COP por 1 USD)</span>
+                                            Tasa Manual (COP por 1 USD)
+                                        @else
+                                            Tasa Manual (1 {{ $conversion['fromCurrency'] }} = ? {{ $conversion['toCurrency'] }})
                                         @endif
                                     </label>
-                                    <x-input wire:model.live="customExchangeRate" type="number" step="0.01" placeholder="Ej: 1045.50" />
-                                    @error('customExchangeRate') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                                    <x-input id="customExchangeRate" name="customExchangeRate" wire:model.live="customExchangeRate" type="number" step="0.01" placeholder="Ej: 1045.50" />
                                 </div>
                             @endif
 
-                            {{-- Live Conversion Preview --}}
-                            @if ((float)$transferAmount > 0)
-                                <div class="border-t border-zinc-800/80 pt-2 space-y-1 text-xs font-mono">
+                            @if ((float) $transferAmount > 0)
+                                <div class="border-t border-zinc-800/80 pt-2 space-y-1 text-xs font-mono tabular-nums">
                                     <div class="flex justify-between text-zinc-400">
                                         <span>Debita de {{ $fromAcc->name }}:</span>
-                                        <span class="font-bold text-white">{{ number_format((float)$transferAmount, 2) }} {{ $fromAcc->currency_code }}</span>
+                                        <span class="font-bold text-white">{{ number_format((float) $transferAmount, 2) }} {{ $fromAcc->currency_code }}</span>
                                     </div>
-                                    <div class="flex justify-between text-indigo-400 text-[11px]">
+                                    <div class="flex justify-between text-indigo-300 text-[11px]">
                                         <span>Tasa:</span>
                                         <span class="truncate ml-2 text-right">{{ $conversion['rateLabel'] }}</span>
                                     </div>
                                     <div class="flex justify-between text-emerald-400 font-bold border-t border-zinc-800/60 pt-1">
                                         <span>Acredita en {{ $toAcc->name }}:</span>
-                                        <span>+{{ number_format((float)$conversion['destinationAmount'], 2) }} {{ $toAcc->currency_code }}</span>
+                                        <span>+{{ number_format((float) $conversion['destinationAmount'], 2) }} {{ $toAcc->currency_code }}</span>
                                     </div>
                                 </div>
                             @endif
@@ -384,15 +483,15 @@
                     @endif
 
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Notas / Concepto (Opcional)</label>
-                        <x-input wire:model="transferNotes" placeholder="Ej: Retiro de ganancias a cuenta personal" />
+                        <label for="transferNotes" class="block text-xs font-semibold text-zinc-300 mb-1">Notas (Opcional)</label>
+                        <x-input id="transferNotes" name="transferNotes" wire:model="transferNotes" placeholder="Ej: Retiro de ganancias" />
                     </div>
 
-                    <div class="flex justify-end gap-2 pt-3">
-                        <x-button wire:click="$set('showTransferModal', false)" type="button" variant="neutral">
+                    <div class="flex justify-end gap-2 pt-3 border-t border-zinc-800/80">
+                        <x-button wire:click="$set('showTransferModal', false)" type="button" variant="neutral" class="min-h-[44px]">
                             Cancelar
                         </x-button>
-                        <x-button type="submit" variant="primary">
+                        <x-button type="submit" variant="primary" class="min-h-[44px]">
                             Ejecutar Transferencia
                         </x-button>
                     </div>
@@ -403,11 +502,14 @@
 
     {{-- Edit Account Modal --}}
     @if ($showEditAccountModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+        <div
+            wire:keydown.escape="$set('showEditAccountModal', false)"
+            class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
+        >
+            <div class="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl my-auto">
                 <div class="flex items-center justify-between pb-2 border-b border-zinc-800">
                     <h3 class="text-lg font-bold text-white">Editar Cuenta / Método de Pago</h3>
-                    <button wire:click="$set('showEditAccountModal', false)" class="text-zinc-400 hover:text-white p-1" aria-label="Cerrar modal">
+                    <button type="button" wire:click="$set('showEditAccountModal', false)" class="text-zinc-400 hover:text-white p-1.5 rounded-lg min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer" aria-label="Cerrar modal">
                         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
                         </svg>
@@ -416,36 +518,41 @@
 
                 <form wire:submit="updateAccount" class="space-y-3">
                     <div>
-                        <label class="block text-xs font-semibold text-zinc-300 mb-1">Nombre de la Cuenta</label>
-                        <x-input wire:model="editAccountName" placeholder="Ej: Binance o Banesco USD" />
-                        @error('editAccountName') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                        <label for="editAccountName" class="block text-xs font-semibold text-zinc-300 mb-1">Nombre de la Cuenta</label>
+                        <x-input id="editAccountName" name="editAccountName" wire:model="editAccountName" placeholder="Ej: Binance o Banesco USD" />
                     </div>
 
                     <div class="grid grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-xs font-semibold text-zinc-300 mb-1">Moneda</label>
-                            <select wire:model.live="editAccountCurrency" class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px]">
+                            <label for="editAccountCurrency" class="block text-xs font-semibold text-zinc-300 mb-1">Moneda</label>
+                            <select
+                                id="editAccountCurrency"
+                                wire:model.live="editAccountCurrency"
+                                @if ($editingAccountHasHistory) disabled @endif
+                                class="w-full bg-zinc-800 border border-zinc-700 text-white rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 min-h-[44px] disabled:opacity-60"
+                            >
                                 <option value="USD">USD — Dólar ($)</option>
                                 <option value="VES">VES — Bolívar (Bs)</option>
-                                <option value="COP">COP — Peso Colombiano ($)</option>
+                                <option value="COP">COP — Peso ($)</option>
                             </select>
-                            @error('editAccountCurrency') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                            @if ($editingAccountHasHistory)
+                                <span class="text-[11px] text-zinc-400 mt-1 block">Bloqueada por historial.</span>
+                            @endif
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-zinc-300 mb-1">
-                                Saldo Vivo <span class="text-indigo-400 font-normal font-mono">({{ strtoupper($editAccountCurrency ?: 'USD') }})</span>
+                            <label for="editAccountBalance" class="block text-xs font-semibold text-zinc-300 mb-1">
+                                Saldo Vivo ({{ strtoupper($editAccountCurrency ?: 'USD') }})
                             </label>
-                            <x-input wire:model="editAccountBalance" type="number" step="0.01" />
-                            @error('editAccountBalance') <span class="text-rose-400 text-xs">{{ $message }}</span> @enderror
+                            <x-input id="editAccountBalance" name="editAccountBalance" wire:model="editAccountBalance" type="number" step="0.01" class="font-mono tabular-nums" />
                         </div>
                     </div>
 
-                    <div class="flex justify-end gap-2 pt-3">
-                        <x-button wire:click="$set('showEditAccountModal', false)" type="button" variant="neutral">
+                    <div class="flex justify-end gap-2 pt-3 border-t border-zinc-800/80">
+                        <x-button wire:click="$set('showEditAccountModal', false)" type="button" variant="neutral" class="min-h-[44px]">
                             Cancelar
                         </x-button>
-                        <x-button type="submit" variant="primary">
+                        <x-button type="submit" variant="primary" class="min-h-[44px]">
                             Actualizar Cuenta
                         </x-button>
                     </div>
