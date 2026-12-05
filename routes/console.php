@@ -22,3 +22,6 @@ Schedule::command('rates:sync')->twiceDaily(9, 13);
 
 // Generate automated local budget backup weekly
 Schedule::command('budget:backup')->weekly();
+
+// Automatically start a new monthly budget sheet on the 1st of every month at 00:05
+Schedule::command('budget:rollover-month')->monthlyOn(1, '00:05')->withoutOverlapping(10);
