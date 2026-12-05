@@ -79,11 +79,15 @@ jobs:
           cache-to: type=gha,scope=prod,mode=max
 
       - name: Trigger Coolify production deploy
-        if: ${{ secrets.COOLIFY_PROD_WEBHOOK_URL != '' }}
         env:
           COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_PROD_WEBHOOK_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: |
+          if [ -z "$COOLIFY_WEBHOOK_URL" ]; then
+            echo "COOLIFY_PROD_WEBHOOK_URL not configured; skipping deploy webhook."
+            exit 0
+          fi
+
           if [ -n "$COOLIFY_TOKEN" ]; then
             curl --request POST "$COOLIFY_WEBHOOK_URL" \
               --header "Authorization: Bearer $COOLIFY_TOKEN" \
@@ -141,11 +145,15 @@ jobs:
           cache-to: type=gha,scope=staging,mode=max
 
       - name: Trigger Coolify staging deploy
-        if: ${{ secrets.COOLIFY_STAGING_WEBHOOK_URL != '' }}
         env:
           COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_STAGING_WEBHOOK_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: |
+          if [ -z "$COOLIFY_WEBHOOK_URL" ]; then
+            echo "COOLIFY_STAGING_WEBHOOK_URL not configured; skipping deploy webhook."
+            exit 0
+          fi
+
           if [ -n "$COOLIFY_TOKEN" ]; then
             curl --request POST "$COOLIFY_WEBHOOK_URL" \
               --header "Authorization: Bearer $COOLIFY_TOKEN" \
